@@ -2,13 +2,15 @@ import { PROVIDERS, activeSegmentLimits, isGoogleProvider } from "../config/prov
 import { readCredentials, readProvider, readVoiceClones, readMinimaxSettings, readResembleSettings, readCloneSettings, STORAGE_KEYS } from "../services/storage";
 import { MINIMAX_MODELS, type MinimaxSettings, type ResembleSettings, type CloneSettings } from "../../shared/speechSettings.js";
 import type { FishVoiceReference } from "../../shared/fishVoiceReference.js";
+import { FISH_AUDIO_DEFAULT_MODEL, isFishAudioModel } from "../../shared/fishAudioModels.js";
+import type { FishVoiceSummary } from "../services/fishVoiceLibrary";
 import type { ProviderErrorDetails, TextOmission } from "../types/contracts";
 import type { GoogleAccessMethod, GoogleOAuthStatus, NarrationPhase, OpenRouterModel, ProviderBalance, ProviderId, SegmentFailure, SelectOption, StitchedAudio, VoiceClone } from "../types/contracts";
 
-export type FishReferenceSelection = { name: string } & (
+export type FishReferenceSelection = { savedVoice?: FishVoiceSummary } & (
   | { status: "reading" }
   | { status: "invalid"; error: string }
-  | { status: "ready"; reference: FishVoiceReference }
+  | { status: "ready"; recording: File; reference: FishVoiceReference }
 );
 
 export interface AppState {
@@ -34,6 +36,7 @@ export interface AppState {
   openrouterModels: OpenRouterModel[];
   openrouterVoiceOptions: Record<string, SelectOption[]>;
   fishReference: FishReferenceSelection | null;
+  fishAudioModel: string;
   geminiPreviousContext: boolean;
   geminiFollowingContext: boolean;
   geminiNarratorDirection: string;
@@ -67,6 +70,7 @@ export function createInitialState(): AppState {
   const storedModel = sessionStorage.getItem(STORAGE_KEYS.minimaxModel) || "";
   const minimaxModel = MINIMAX_MODELS.includes(storedModel) ? storedModel : "speech-2.8-hd";
   const minimaxVoices = readVoiceClones("minimaxVoiceClones");
+  const fishAudioModel = sessionStorage.getItem(STORAGE_KEYS.fishAudioModel);
   return {
     minimaxSettings: readMinimaxSettings(minimaxModel),
     resembleSettings: readResembleSettings(),
@@ -93,6 +97,7 @@ export function createInitialState(): AppState {
     openrouterModels: [],
     openrouterVoiceOptions: {},
     fishReference: null,
+    fishAudioModel: isFishAudioModel(fishAudioModel) ? fishAudioModel : FISH_AUDIO_DEFAULT_MODEL,
     geminiPreviousContext: readStoredBoolean(STORAGE_KEYS.geminiPreviousContext, legacyGeminiContinuity),
     geminiFollowingContext: readStoredBoolean(STORAGE_KEYS.geminiFollowingContext, legacyGeminiContinuity),
     geminiNarratorDirection: sessionStorage.getItem(STORAGE_KEYS.geminiNarratorDirection) ?? "",
@@ -122,7 +127,7 @@ function readStoredBoolean(key: string, fallback: boolean) {
 
 export type AppAction =
   | { type: "patch"; patch: Partial<AppState> }
-  | { type: "fish-reference-read"; pending: FishReferenceSelection; result: FishReferenceSelection }
+  | { type: "replace-fish-reference"; previous: FishReferenceSelection; selection: FishReferenceSelection | null }
   | { type: "provider"; provider: ProviderId }
   | { type: "credential"; provider: ProviderId; value: string }
   | { type: "remember"; provider: ProviderId; value: boolean }
@@ -131,8 +136,8 @@ export type AppAction =
 export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case "patch": return { ...state, ...action.patch };
-    case "fish-reference-read":
-      return state.fishReference === action.pending ? { ...state, fishReference: action.result } : state;
+    case "replace-fish-reference":
+      return state.fishReference === action.previous ? { ...state, fishReference: action.selection } : state;
     case "credential": return {
       ...state,
       credentials: { ...state.credentials, [action.provider]: action.value },
@@ -146,6 +151,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     };
     case "provider": {
       const config = PROVIDERS[action.provider];
+      const extendedSpeed = action.provider === "minimax" || action.provider === "fish";
       const limits = activeSegmentLimits(action.provider, action.provider === "openrouter" ? state.openrouterModel : "");
       const storedSegment = state.segmentByProvider[action.provider];
       const segmentChars = storedSegment <= limits.maxSegmentChars ? storedSegment : limits.defaultSegmentChars;
@@ -156,7 +162,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         googleAccessMethod: action.provider === "google" ? "oauth" : action.provider === "gemini" ? "api-key" : state.googleAccessMethod,
         voice: action.provider === "minimax" ? state.minimaxVoices[0]?.id || "" : isGoogleProvider(state.provider) && isGoogleProvider(action.provider) ? state.voice : config.defaultVoice,
         language: config.defaultLanguage,
-        speed: Math.min(action.provider === "minimax" ? 2 : 1.5, Math.max(action.provider === "minimax" ? 0.5 : 0.7, state.speed)),
+        speed: Math.min(extendedSpeed ? 2 : 1.5, Math.max(extendedSpeed ? 0.5 : 0.7, state.speed)),
         discoveryWarning: "",
         segmentChars,
         providerBalance: null,

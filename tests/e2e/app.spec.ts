@@ -151,7 +151,7 @@ test("mocked WebSocket events drive narration progress and completion", async ({
 
 test("switches Google access methods and sends narration through the selected route", async ({ page }) => {
   const provider = page.getByLabel("Provider", { exact: true });
-  await expect(provider.locator("option")).toHaveCount(5);
+  await expect(provider.locator("option")).toHaveCount(6);
   await provider.selectOption({ label: "Google: Gemini 3.1 Flash TTS" });
   await page.getByLabel("Gemini API key").fill("test-google-key");
   await page.getByLabel("Voice", { exact: true }).selectOption("Kore");

@@ -51,6 +51,12 @@ const providers: ProviderConfig[] = [
     voices: [{ value: "", label: "Select a model to load voices" }], languages: autoOnly
   },
   {
+    id: "fish", label: "Fish Audio", storageKey: "fishAudioApiKey",
+    credentialLabel: "Fish Audio API key", credentialPlaceholder: "Fish Audio API key", authMode: "api-key",
+    defaultVoice: "", defaultLanguage: "auto", defaultSegmentChars: 2500, maxSegmentChars: 12000, supportsSpeed: true,
+    voices: [{ value: "", label: "Provider default" }], languages: autoOnly
+  },
+  {
     id: "minimax", label: "MiniMax: Custom Voices", storageKey: "minimaxApiKey",
     credentialLabel: "MiniMax API key", credentialPlaceholder: "MiniMax API key", authMode: "api-key",
     defaultVoice: "", defaultLanguage: "auto", defaultSegmentChars: 2500, maxSegmentChars: MINIMAX_MAX_CHARS, supportsSpeed: true, supportsTextNormalization: true,

@@ -17,7 +17,7 @@ describe("bigTTS application shell", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(screen.getByRole("link", { name: "bigTTS home" })).toBeInTheDocument();
     expect(screen.getAllByRole("option", { name: "Google: Gemini 3.1 Flash TTS" })).toHaveLength(1);
-    expect(screen.getByLabelText("Provider").querySelectorAll("option")).toHaveLength(5);
+    expect(screen.getByLabelText("Provider").querySelectorAll("option")).toHaveLength(6);
     expect(screen.getByRole("button", { name: "Start narration" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Pause generation" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();

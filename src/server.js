@@ -13,7 +13,9 @@ import {
   sanitizeNarratorDirection
 } from "./server/geminiContinuity.js";
 import { getOpenRouterGeminiCapabilities } from "./shared/geminiModels.js";
+import { FISH_AUDIO_DEFAULT_MODEL, isFishAudioModel } from "./shared/fishAudioModels.js";
 import { supportsFishVoiceCloning } from "./shared/fishVoiceReference.js";
+import { createFishAudioVoice, deleteFishAudioVoice, FISH_AUDIO_UPLOAD_BODY_LIMIT, getFishAudioVoice, listFishAudioVoices, renameFishAudioVoice, synthesizeFishAudioSpeech } from "./server/fishAudio.js";
 import { createFishInputReferences, openRouterErrorDetails, requestOpenRouterSpeech } from "./server/openRouterSpeech.js";
 import { createSmartRetry, runSmartRetry, isOpenRouterGemini, isTextRejection } from "./server/smartRetry.js";
 import { MINIMAX_MODELS, MINIMAX_LANGUAGES, MINIMAX_MAX_CHARS, RESEMBLE_MAX_CHARS, minimaxLanguageSupported, normalizeMinimaxSettings, normalizeResembleSettings, normalizeCloneSettings } from "./shared/speechSettings.js";
@@ -144,6 +146,11 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname.startsWith("/api/minimax/voices")) {
       await handleMinimaxVoices(req, res, url.pathname);
+      return;
+    }
+
+    if (url.pathname === "/api/fish/voices" || url.pathname.startsWith("/api/fish/voices/")) {
+      await handleFishAudioVoices(req, res, url.pathname);
       return;
     }
 
@@ -376,6 +383,52 @@ async function readJsonRequest(req, limitBytes) {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     throw new Error("Request body must be valid JSON.");
+  }
+}
+
+async function handleFishAudioVoices(req, res, pathname) {
+  if (req.method !== "POST") {
+    res.writeHead(405, { "Content-Type": "application/json; charset=utf-8", Allow: "POST" });
+    res.end(JSON.stringify({ error: "Method not allowed" }));
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJsonRequest(req, pathname === "/api/fish/voices/create" ? FISH_AUDIO_UPLOAD_BODY_LIMIT : 16_384);
+  } catch (error) {
+    sendJson(res, 400, { error: error.message });
+    return;
+  }
+  const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+  if (!apiKey) {
+    sendJson(res, 400, { error: "Fish Audio API key is required." });
+    return;
+  }
+
+  try {
+    switch (pathname) {
+      case "/api/fish/voices":
+        sendJson(res, 200, { voices: await listFishAudioVoices(apiKey) });
+        break;
+      case "/api/fish/voices/create":
+        sendJson(res, 201, { voice: await createFishAudioVoice(apiKey, body) });
+        break;
+      case "/api/fish/voices/status":
+        sendJson(res, 200, { voice: await getFishAudioVoice(apiKey, body.voiceId) });
+        break;
+      case "/api/fish/voices/rename":
+        sendJson(res, 200, { voice: await renameFishAudioVoice(apiKey, body.voiceId, body.name) });
+        break;
+      case "/api/fish/voices/delete":
+        await deleteFishAudioVoice(apiKey, body.voiceId);
+        sendJson(res, 200, { ok: true });
+        break;
+      default:
+        sendJson(res, 404, { error: "Unknown Fish Audio voice endpoint." });
+    }
+  } catch (error) {
+    sendJson(res, error.status === 400 ? 400 : 502, { error: error.message, details: error.details });
   }
 }
 
@@ -1113,6 +1166,8 @@ export function createNarrationSession(client) {
       sendJsonWs(client, { type: "status", message: `Using Google Cloud Gemini-TTS (${GEMINI_TTS_MODEL}).` });
     } else if (options.provider === "openrouter") {
       sendJsonWs(client, { type: "status", message: `Using OpenRouter ${options.model}.` });
+    } else if (options.provider === "fish") {
+      sendJsonWs(client, { type: "status", message: `Using Fish Audio ${options.model}.` });
     } else if (options.provider === "gemini") {
       sendJsonWs(client, { type: "status", message: "Using Gemini Developer API TTS." });
     } else if (options.provider === "resemble") {
@@ -1249,7 +1304,8 @@ export function createNarrationSession(client) {
     state.recoverableError = error;
     sendJsonWs(client, {
       type: "segmentFailed", index: state.segmentIndex + 1, totalSegments: state.segments.length,
-      message: error.message || String(error), details: openRouterErrorDetails(error),
+      message: error.message || String(error),
+      details: state.options.provider === "fish" ? error.details : openRouterErrorDetails(error),
       smartRetryAvailable: smartRetryAvailable(error), smartRetryResumable: Boolean(state.smartRetry)
     });
   }
@@ -1340,6 +1396,11 @@ export function createNarrationSession(client) {
         ? { ...state.options, geminiPreviousContext: false, geminiFollowingContext: false }
         : state.options;
       await synthesizeBufferedSegment((signal) => synthesizeOpenRouterSpeech(segment, retryOptions, state.apiKey, signal));
+      return;
+    }
+
+    if (state.options.provider === "fish") {
+      await synthesizeBufferedSegment((signal) => synthesizeFishAudioSpeech(segment.text, state.options, state.apiKey, signal));
       return;
     }
 
@@ -1487,12 +1548,12 @@ export function createNarrationSession(client) {
     if (state.cancelled) return;
 
     if (state.active
-      && state.options.provider === "openrouter"
+      && (state.options.provider === "openrouter" || state.options.provider === "fish")
       && state.waitingForAudioDone
       && state.segmentIndex < state.segments.length) {
       state.waitingForAudioDone = false;
 
-      if (state.automaticSegmentRetries < AUTOMATIC_SEGMENT_RETRIES) {
+      if (state.options.provider === "openrouter" && state.automaticSegmentRetries < AUTOMATIC_SEGMENT_RETRIES) {
         state.automaticSegmentRetries += 1;
         sendJsonWs(client, {
           type: "status",
@@ -1539,21 +1600,22 @@ export function createNarrationSession(client) {
 
 export function sanitizeOptions(raw) {
   const provider = sanitizeProvider(raw.provider);
-  const model = provider === "openrouter" ? String(raw.model || "").trim() : provider === "minimax" ? sanitizeMiniMaxModel(raw.model) : "";
+  const model = provider === "openrouter" ? String(raw.model || "").trim()
+    : provider === "minimax" ? sanitizeMiniMaxModel(raw.model)
+      : provider === "fish" ? String(raw.model ?? FISH_AUDIO_DEFAULT_MODEL).trim() : "";
+  if (provider === "fish" && !isFishAudioModel(model)) throw new Error("Select a supported Fish Audio speech model.");
   const defaultVoice = provider === "google"
     ? "Enceladus"
     : provider === "gemini"
       ? "Enceladus"
       : provider === "openrouter"
         ? (supportsFishVoiceCloning(model) ? "" : "alloy")
-        : provider === "resemble"
-          ? ""
-          : provider === "minimax"
-            ? ""
-            : "eve";
+        : provider === "resemble" || provider === "minimax" || provider === "fish"
+          ? "" : "eve";
   const voice = sanitizeVoice(raw.voice, defaultVoice, provider);
   const language = sanitizeLanguage(raw.language, provider);
-  const speed = clamp(Number(raw.speed || 1), provider === "minimax" ? 0.5 : 0.7, provider === "minimax" ? 2 : 1.5);
+  const extendedSpeed = provider === "minimax" || provider === "fish";
+  const speed = clamp(Number(raw.speed || 1), extendedSpeed ? 0.5 : 0.7, extendedSpeed ? 2 : 1.5);
   if (!Number.isFinite(speed)) throw new Error("Reading speed must be a number.");
   const optimizeStreamingLatency = raw.optimizeStreamingLatency ? 1 : 0;
   const textNormalization = provider === "xai" && Boolean(raw.textNormalization);
@@ -1627,6 +1689,7 @@ function sanitizeProvider(rawProvider) {
   if (rawProvider === "google") return "google";
   if (rawProvider === "gemini") return "gemini";
   if (rawProvider === "openrouter") return "openrouter";
+  if (rawProvider === "fish") return "fish";
   if (rawProvider === "resemble") return "resemble";
   if (rawProvider === "minimax") return "minimax";
   return "xai";
@@ -1642,7 +1705,7 @@ function sanitizeVoice(rawVoice, fallback, provider) {
     return GEMINI_TTS_VOICES.has(voice) ? voice : fallback;
   }
 
-  if (provider === "openrouter" || provider === "resemble" || provider === "minimax") {
+  if (provider === "openrouter" || provider === "resemble" || provider === "minimax" || provider === "fish") {
     return voice || fallback;
   }
 
@@ -1666,6 +1729,7 @@ function getProviderAudioEncoding(optionsOrProvider) {
 
 function getProviderSampleRate(optionsOrProvider) {
   const provider = typeof optionsOrProvider === "string" ? optionsOrProvider : optionsOrProvider.provider;
+  if (provider === "fish") return 44_100;
   if (provider === "resemble") return RESEMBLE_SAMPLE_RATE;
   if (provider === "gemini" || provider === "google") return GEMINI_SAMPLE_RATE;
   if (provider === "openrouter" && requiresOpenRouterPcm(optionsOrProvider.model)) return GEMINI_SAMPLE_RATE;
@@ -1990,6 +2054,7 @@ function providerLabel(provider) {
   if (provider === "google") return "Google Cloud TTS";
   if (provider === "gemini") return "Gemini API";
   if (provider === "openrouter") return "OpenRouter";
+  if (provider === "fish") return "Fish Audio";
   if (provider === "resemble") return "Resemble.ai";
   if (provider === "minimax") return "MiniMax";
   return "xAI";

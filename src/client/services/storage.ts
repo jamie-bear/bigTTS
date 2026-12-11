@@ -6,6 +6,7 @@ export const STORAGE_KEYS = {
   provider: "ttsProvider",
   googleAccessMethod: "googleAccessMethod",
   openrouterModel: "openrouterModel",
+  fishAudioModel: "fishAudioModel",
   geminiContinuity: "openrouterGeminiContinuity",
   geminiPreviousContext: "openrouterGeminiPreviousContext",
   geminiFollowingContext: "openrouterGeminiFollowingContext",

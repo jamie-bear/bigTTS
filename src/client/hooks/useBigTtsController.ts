@@ -8,7 +8,10 @@ import { appReducer, createInitialState, type FishReferenceSelection } from "../
 import type { GoogleAccessMethod, NarrationOptions, ProviderId, SelectOption, ServerEvent, VoiceClone } from "../types/contracts";
 import { minimaxLanguageSupported, minimaxEmotionSupported, minimaxPrice, normalizeMinimaxSettings, normalizeResembleSettings, type MinimaxSettings, type ResembleSettings, type CloneSettings } from "../../shared/speechSettings.js";
 import { validateCloneFile } from "../services/cloneAudio";
+import { readFishVoice, type FishVoiceSummary } from "../services/fishVoiceLibrary";
 import { FISH_REFERENCE_MAX_BYTES, FISH_REFERENCE_MAX_MIB, supportsFishVoiceCloning } from "../../shared/fishVoiceReference.js";
+import { isFishAudioModel } from "../../shared/fishAudioModels.js";
+import { useFishCloudVoices } from "./useFishCloudVoices";
 
 const MAX_MINIMAX_SAMPLE_BYTES = 20 * 1024 * 1024;
 
@@ -31,6 +34,8 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
   const sessionRef = useRef<NarrationSession | null>(null);
   const balanceRequestRef = useRef(0);
   stateRef.current = state;
+  const fishCloud = useFishCloudVoices(state.provider === "fish" ? state.credentials.fish.trim() : "");
+  const { voices: fishVoices, selectedId: fishVoiceId, selectedUnavailable: fishVoiceUnavailable, writing: fishVoiceWriting } = fishCloud;
 
   const setStatus = useCallback((status: string) => dispatch({ type: "patch", patch: { status } }), []);
 
@@ -181,6 +186,16 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     && state.openrouterModels.some(({ id }) => id === state.openrouterModel);
   const openrouterBaseVoices = state.openrouterVoiceOptions[state.openrouterModel] || providerConfig.voices;
   const voiceOptions = useMemo<SelectOption[]>(() => {
+    if (state.provider === "fish") {
+      const cloudOptions = fishVoices.map(({ id, name, status }) => ({
+        value: id,
+        label: status === "trained" ? name : `${name} — ${status === "failed" ? "training failed" : "training"}`
+      }));
+      if (fishVoiceId && !fishVoices.some(({ id }) => id === fishVoiceId)) {
+        cloudOptions.push({ value: fishVoiceId, label: "Selected voice unavailable" });
+      }
+      return [...providerConfig.voices, ...sortVoiceOptions(cloudOptions)];
+    }
     let options: SelectOption[];
     if (state.provider === "resemble") options = state.resembleVoices.length ? state.resembleVoices.map((voice) => ({ value: voice.id, label: `${voice.name}${voice.languages?.[0] ? ` (${voice.languages[0]})` : ""}${voice.available === false ? " — unavailable" : ""}`, gender: voice.gender, disabled: voice.available === false })) : providerConfig.voices;
     else if (state.provider === "minimax") options = state.minimaxVoices.length ? state.minimaxVoices.map((voice) => ({ value: voice.id, label: `${voice.name}${voice.model ? ` (${voice.model})` : ""}${voice.available === false ? " — unavailable" : ""}`, gender: voice.gender })) : providerConfig.voices;
@@ -191,7 +206,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
       const gender = voiceGenderLabel(option.gender);
       return gender ? { ...option, label: `${option.label} — ${gender}` } : option;
     });
-  }, [openrouterBaseVoices, providerConfig.voices, state.minimaxVoices, state.openrouterModel, state.provider, state.resembleVoices]);
+  }, [fishVoices, fishVoiceId, openrouterBaseVoices, providerConfig.voices, state.minimaxVoices, state.openrouterModel, state.provider, state.resembleVoices]);
 
   const hasVoiceGenderMetadata = useMemo(() => voiceOptions.some((option) => Boolean(voiceGenderLabel(option.gender))), [voiceOptions]);
 
@@ -233,24 +248,30 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     } });
   }, []);
 
-  const setFishReference = useCallback(async (file?: File) => {
-    if (!file) {
+  const replaceFishReference = useCallback((previous: FishReferenceSelection, selection: FishReferenceSelection | null) => {
+    dispatch({ type: "replace-fish-reference", previous, selection });
+  }, []);
+
+  const setFishReference = useCallback(async (source?: File | FishVoiceSummary) => {
+    if (!source) {
       dispatch({ type: "patch", patch: { fishReference: null } });
       return;
     }
-    const pending: FishReferenceSelection = { name: file.name, status: "reading" };
+    const fromLibrary = "id" in source;
+    const pending: FishReferenceSelection = { savedVoice: fromLibrary ? source : undefined, status: "reading" };
     dispatch({ type: "patch", patch: { fishReference: pending } });
     try {
-      const format = file.name.split(".").at(-1)?.toLowerCase();
-      if (!file.name.includes(".") || (format !== "wav" && format !== "mp3")) throw new Error("Choose a WAV or MP3 reference recording.");
-      if (!file.size || file.size > FISH_REFERENCE_MAX_BYTES) throw new Error(`Choose a nonempty recording of ${FISH_REFERENCE_MAX_MIB} MiB or less.`);
-      const audio = await fileToBase64(file);
+      const { recording, transcript } = fromLibrary ? await readFishVoice(source.id) : { recording: source, transcript: undefined };
+      const format = recording.name.match(/\.(wav|mp3)$/i)?.[1].toLowerCase();
+      if (format !== "wav" && format !== "mp3") throw new Error("Choose a WAV or MP3 reference recording.");
+      if (!recording.size || recording.size > FISH_REFERENCE_MAX_BYTES) throw new Error(`Choose a nonempty recording of ${FISH_REFERENCE_MAX_MIB} MiB or less.`);
+      const audio = await fileToBase64(recording);
       if (!audio) throw new Error("Could not read the reference recording.");
-      dispatch({ type: "fish-reference-read", pending, result: { name: file.name, status: "ready", reference: { format, audio } } });
+      replaceFishReference(pending, { ...pending, status: "ready", recording, reference: { format, audio, transcript } });
     } catch (error) {
-      dispatch({ type: "fish-reference-read", pending, result: { name: file.name, status: "invalid", error: errorMessage(error) } });
+      replaceFishReference(pending, { ...pending, status: "invalid", error: errorMessage(error) });
     }
-  }, []);
+  }, [replaceFishReference]);
 
   const setMinimaxModel = useCallback((model: string) => {
     sessionStorage.setItem(STORAGE_KEYS.minimaxModel, model);
@@ -394,11 +415,12 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     if (!apiKey && !(current.provider === "google" && googleOAuth.connected)) return setStatus(current.provider === "google" ? "Connect Google before starting narration." : `Add your ${PROVIDERS[current.provider].credentialLabel}.`);
     if (!current.text.trim()) return setStatus("Paste text or load a .txt file.");
     if (current.provider === "openrouter" && !current.openrouterModel) return setStatus("Select an OpenRouter speech model before starting narration.");
+    if (current.provider === "fish" && (fishVoiceUnavailable || fishVoiceWriting)) return setStatus("Choose a ready Fish Audio voice before starting narration.");
     const fishReference = current.provider === "openrouter" && supportsFishVoiceCloning(current.openrouterModel) ? current.fishReference : null;
     if (fishReference && fishReference.status !== "ready") return;
     const voice = current.provider === "resemble" || current.provider === "minimax"
       ? current.voiceIdOverrides[current.provider].trim() || current.voice
-      : current.voice;
+      : current.provider === "fish" ? fishVoiceId : current.voice;
     if ((current.provider === "resemble" || current.provider === "minimax") && !voice.trim()) return setStatus("Select a custom voice or enter a voice ID before starting narration.");
     if (current.provider === "resemble" || current.provider === "minimax") {
       const library = current.provider === "resemble" ? current.resembleVoices : current.minimaxVoices;
@@ -415,7 +437,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
       ...(fishReference ? { fishVoiceReference: fishReference.reference } : {}),
       ...(current.provider === "minimax" ? { minimax: current.minimaxSettings } : current.provider === "resemble" ? { resemble: current.resembleSettings } : {}),
       segmentChars: current.segmentChars, optimizeStreamingLatency: current.lowLatency, textNormalization: current.textNormalization,
-      model: current.provider === "openrouter" ? current.openrouterModel : current.provider === "minimax" ? current.minimaxModel : "",
+      model: current.provider === "openrouter" ? current.openrouterModel : current.provider === "minimax" ? current.minimaxModel : current.provider === "fish" ? current.fishAudioModel : "",
       geminiPreviousContext: current.provider === "openrouter" && Boolean(getOpenRouterGeminiCapabilities(current.openrouterModel)?.neighboringContext) && current.geminiPreviousContext,
       geminiFollowingContext: current.provider === "openrouter" && Boolean(getOpenRouterGeminiCapabilities(current.openrouterModel)?.neighboringContext) && current.geminiFollowingContext,
       geminiNarratorDirection: current.provider === "openrouter" && getOpenRouterGeminiCapabilities(current.openrouterModel)?.narratorDirection ? current.geminiNarratorDirection : "",
@@ -445,7 +467,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     });
     sessionRef.current = session;
     session.start({ type: "start", apiKey, text: current.text.trim(), options });
-  }, [handleServerEvent, refreshGoogle, setStatus]);
+  }, [fishVoiceId, fishVoiceUnavailable, fishVoiceWriting, handleServerEvent, refreshGoogle, setStatus]);
 
   const stopNarration = useCallback(() => {
     sessionRef.current?.cancel();
@@ -518,7 +540,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
   }, [providerConfig.costPerMillionChars, state.provider, state.minimaxModel, state.segmentChars, state.text.length]);
 
   return {
-    state, providerConfig, voiceOptions, hasVoiceGenderMetadata, stats, fishVoiceCloning,
+    state, providerConfig, voiceOptions, hasVoiceGenderMetadata, stats, fishVoiceCloning, fishCloud,
     limits: activeSegmentLimits(state.provider, state.openrouterModel),
     actions: {
       setMinimaxSettings: (patch: Partial<MinimaxSettings>) => {
@@ -536,16 +558,23 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
         sessionStorage.setItem(STORAGE_KEYS.cloneSettings, JSON.stringify(cloneSettings));
         dispatch({ type: "patch", patch: { cloneSettings } });
       },
-      selectProvider, setGoogleAccessMethod, setCredential, setRememberCredential, selectOpenRouterModel, setMinimaxModel, setFishReference,
+      selectProvider, setGoogleAccessMethod, setCredential, setRememberCredential, selectOpenRouterModel, setMinimaxModel, setFishReference, replaceFishReference,
+      setFishAudioModel: (model: string) => {
+        if (!isFishAudioModel(model)) return;
+        sessionStorage.setItem(STORAGE_KEYS.fishAudioModel, model);
+        dispatch({ type: "patch", patch: { fishAudioModel: model } });
+      },
       setFishReferenceTranscript: (transcript: string) => {
         const fishReference = stateRef.current.fishReference;
-        if (fishReference?.status === "ready") dispatch({
-          type: "patch",
-          patch: { fishReference: { ...fishReference, reference: { ...fishReference.reference, transcript } } }
+        if (fishReference?.status === "ready") replaceFishReference(fishReference, {
+          ...fishReference, reference: { ...fishReference.reference, transcript }
         });
       },
       setText: (text: string) => dispatch({ type: "patch", patch: { text } }),
-      setVoice: (voice: string) => dispatch({ type: "patch", patch: { voice } }),
+      setVoice: (voice: string) => {
+        if (stateRef.current.provider === "fish") fishCloud.select(voice);
+        else dispatch({ type: "patch", patch: { voice } });
+      },
       setVoiceIdOverride: (value: string) => {
         const current = stateRef.current;
         if (current.provider !== "resemble" && current.provider !== "minimax") return;

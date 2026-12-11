@@ -1,14 +1,14 @@
 # bigTTS
 
-A local audiobook web app for turning long-form text into narration through OpenRouter speech models, Gemini TTS, xAI streaming TTS, Google Cloud Text-to-Speech voices, MiniMax custom voices, or Resemble.ai custom voices.
+A local audiobook web app for turning long-form text into narration through OpenRouter, Fish Audio, Gemini TTS, xAI, Google Cloud Text-to-Speech, MiniMax, or Resemble.ai.
 
 The frontend uses React, TypeScript, and Vite. Provider configuration, persistence, REST/OAuth access, WebSocket narration, audio playback/assembly, and presentation are separated so the interface can be redesigned without changing synthesis behavior.
 
 ## Features
 
 - Paste a book or chapter, or load a `.txt` file.
-- Pick OpenRouter, MiniMax, xAI, Gemini API, Google Cloud TTS, or Resemble.ai at runtime.
-- Keep provider credentials local. OpenRouter, xAI, Resemble.ai, and Gemini API keys stay in the active browser/backend session; Google OAuth stores a refresh token in the ignored `.secrets` folder.
+- Pick OpenRouter, Fish Audio, MiniMax, xAI, Gemini API, Google Cloud TTS, or Resemble.ai at runtime.
+- Keep provider credentials local. API keys stay in the active browser/backend session. Google OAuth stores a refresh token in the ignored `.secrets` folder.
 - Streams or buffers audio through a backend WebSocket proxy so provider credentials are not exposed in frontend source.
 - Splits long text by paragraph and sentence, using a continuity-aware multilingual segmenter for OpenRouter Gemini 3.1 and 3.8 TTS while keeping xAI segments below the `text.delta` limit and Google segments below Cloud TTS request-size limits.
 - Generates every segment sequentially after narration starts, independent of playback position, while still streaming audio for listening.
@@ -121,7 +121,19 @@ If your OAuth consent screen is in testing mode, add your Google account as a te
 
 OpenRouter uses `https://openrouter.ai/api/v1/audio/speech` for speech generation and `https://openrouter.ai/api/v1/models?output_modalities=speech` for model discovery. Every discovered model uses the built-in voice selection and speech-generation flow. The exact `google/gemini-3.1-flash-tts-preview`, `google/gemini-3.8-flash-tts`, and `google/gemini-3.8-flash-lite-tts` models additionally use multilingual semantic segmentation and repeated audiobook direction. Only 3.1 supports the app's silent neighboring-context mechanism. Unknown models do not inherit a Gemini prompt format from their audio encoding. The app checks `https://openrouter.ai/api/v1/key` for the selected key's remaining credit limit; keys without a configured limit do not expose an account balance through that endpoint.
 
-To clone a voice through OpenRouter, select **Fish Audio S2.1 Pro**, **S2.1 Pro Free**, or **S3 Pro (free)**, then open **Voice cloning** under **Voice & synthesis**. Choose one WAV or MP3 recording up to 15 MiB and optionally enter what was said in the recording. Start narration as usual. bigTTS sends the same recording and transcript to OpenRouter and Fish Audio for each segment and retry. The recording and transcript are kept in memory. Use **Remove reference** to return to the model's regular voice selection.
+To clone a voice through OpenRouter, select **Fish Audio S2.1 Pro**, **S2.1 Pro Free**, or **S3 Pro (free)**, then open **Voice cloning** under **Voice & synthesis**. Choose one WAV or MP3 recording up to 15 MiB and optionally enter what was said in the recording. Start narration as usual. bigTTS sends the same recording and transcript to OpenRouter and Fish Audio for each segment and retry.
+
+Enter a name and choose **Save voice** to keep the recording and transcript in this browser. Choose it from **Saved voice** after reopening bigTTS to reuse it without uploading the file again. **Remove reference** returns to the model's regular voice selection. **Delete saved voice** removes the named recording and transcript from this browser's library.
+
+### Fish Audio direct API
+
+Select **Fish Audio** as the provider and enter a Fish Audio API key. The model picker includes S3 Pro Free (the default), S3 Pro, S2.1 Pro Free, S2.1 Pro, S2 Pro, Drama 3, and legacy S1. Paid models use Fish Audio API credit. Fish Audio routes legacy S1 requests to S3 Pro after December 31, 2026. [Quickstart](https://docs.fish.audio/developer-guide/getting-started/quickstart) · [Model lifecycle](https://docs.fish.audio/developer-guide/models-pricing/models-overview)
+
+Under **Voice & synthesis → Cloud voice library**, choose **Create voice** and provide a name, a WAV, MP3, M4A, or Opus recording up to 20 MiB, and an optional transcript. Fish Audio stores the new clone privately. Wait for **Ready** or use **Refresh** to check training status. The **Voice** menu loads voices from the workspace associated with the key. You can reuse the same voice across models or reopen bigTTS and select it again. **Rename** and **Delete** update the Fish Audio workspace. Each narration segment sends the saved voice ID to Fish Audio. [Voice cloning](https://docs.fish.audio/features/voice-cloning) · [Manage voices](https://docs.fish.audio/features/manage-voices)
+
+To preserve an Australian accent, use a clear Australian English recording from the speaker you have permission to clone. Fish Audio's clone API derives the accent from the recording. Its TTS `language` field controls text normalization and timestamp alignment. Fish Audio's separate Voice Design API accepts accent descriptions when generating a new voice. [TTS language field](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech#body-language) · [Voice Design](https://docs.fish.audio/features/voice-design#prompt-and-preview-text)
+
+### OpenRouter Gemini
 
 The supported OpenRouter Gemini 3.1 and 3.8 TTS models default to a 500-character semantic target (the **Very short** setting) and a 2,500-character hard maximum. These are targets rather than fixed cuts: the segmenter preserves sentence separators, prefers paragraph and chapter boundaries, attaches short headings to following prose, and rebalances short tails. On 3.1, compact silent context from the previous and following segments is enabled by default; each direction can be disabled independently under **Gemini continuity** when neighboring content causes a request to be rejected. An optional narrator direction is repeated consistently across requests and stored only for the browser session.
 
@@ -134,6 +146,8 @@ Each manual Smart retry click allows 64 piece synthesis attempts (bounded transi
 Enable **Auto smart retry** in Voice & synthesis before starting an OpenRouter Gemini narration for unattended recovery. It defaults off and remembers your choice for the browser session. After the normal automatic retry fails with a text rejection, it starts Smart retry and automatically continues through successive 64-attempt batches until the segment is resolved, then proceeds with narration. Individual rejected words are still omitted and listed. Operational failures still return to recovery controls, and Pause and Stop remain available. The switch is locked while narration is active; other providers are unaffected.
 
 Gemini 3.1 pace is expressed in the director prompt; 3.8 pace is expressed in `instructions`. These models do not receive OpenRouter's generic `speed` field. The app explicitly requests 24 kHz, 16-bit mono PCM, validates the response, and extracts PCM if a compatible WAV container is returned. Transient transport failures are retried up to twice; the automatic segment retry removes both neighboring-context directions on 3.1. Model, voice, pace, and narrator direction remain consistent through retries. The generation ID is retained in narration diagnostics. Waveform crossfading and a Web Audio playback scheduler remain intentionally out of scope, so this release improves tonal and prosodic continuity rather than mechanically editing boundaries.
+
+### Other providers
 
 Select **Google: Gemini 3.1 Flash TTS**, then choose **API key** or **OAuth** under **Access method**. The app remembers the method for the browser session and keeps your selected voice when switching methods. Existing saved Google/Gemini selections and API keys remain compatible.
 

@@ -2,8 +2,8 @@ import { OPENROUTER_GEMINI_31_TTS_MODEL, activeSegmentLimits, GEMINI_VOICES, isO
 
 describe("provider registry", () => {
   it("lists Google once while retaining both access routes", () => {
-    expect(PROVIDER_ORDER).toEqual(["openrouter", "minimax", "xai", "gemini", "resemble"]);
-    expect(Object.keys(PROVIDERS)).toHaveLength(6);
+    expect(PROVIDER_ORDER).toEqual(["openrouter", "fish", "minimax", "xai", "gemini", "resemble"]);
+    expect(Object.keys(PROVIDERS)).toHaveLength(7);
     expect(PROVIDERS.gemini.label).toBe("Google: Gemini 3.1 Flash TTS");
     expect(PROVIDERS.google.label).toBe(PROVIDERS.gemini.label);
   });

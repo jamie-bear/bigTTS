@@ -1,6 +1,6 @@
 import type { MinimaxSettings, ResembleSettings } from "../../shared/speechSettings.js";
 import type { FishVoiceReference } from "../../shared/fishVoiceReference.js";
-export type ProviderId = "gemini" | "xai" | "google" | "openrouter" | "resemble" | "minimax";
+export type ProviderId = "gemini" | "xai" | "google" | "openrouter" | "resemble" | "minimax" | "fish";
 export type GoogleAccessMethod = "api-key" | "oauth";
 
 export type NarrationPhase = "idle" | "connecting" | "generating" | "pausing" | "paused" | "recoverable" | "completed" | "stopped" | "error";
@@ -46,6 +46,12 @@ export interface VoiceClone {
   available?: boolean;
   unavailableReason?: string;
   createdAt?: string;
+}
+
+export interface FishCloudVoice {
+  id: string;
+  name: string;
+  status: "created" | "training" | "trained" | "failed";
 }
 
 export interface OpenRouterModel {

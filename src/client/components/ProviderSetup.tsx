@@ -1,4 +1,5 @@
 import { isGoogleProvider, MINIMAX_MODELS, PROVIDER_ORDER, PROVIDERS } from "../config/providers";
+import { FISH_AUDIO_MODELS } from "../../shared/fishAudioModels.js";
 import type { useBigTtsController } from "../hooks/useBigTtsController";
 import type { GoogleAccessMethod } from "../types/contracts";
 import { Button, Checkbox, FieldPanel, SelectField } from "./ui/Controls";
@@ -33,6 +34,10 @@ export function ProviderSetup({ controller }: { controller: Controller }) {
     {providerConfig.supportsBalance && <ProviderBalance controller={controller} />}
 
     {state.provider === "openrouter" && <OpenRouterSetup controller={controller} />}
+    {state.provider === "fish" && <SelectField id="fishAudioModel" label="Fish Audio speech model" options={[...FISH_AUDIO_MODELS]}
+      value={state.fishAudioModel} onChange={(event) => actions.setFishAudioModel(event.target.value)}
+      helper={state.fishAudioModel === "s1" ? "Fish Audio routes S1 requests to S3 Pro after December 31, 2026."
+        : state.fishAudioModel.endsWith("-free") ? "Free tier with usage limits." : "Paid Fish Audio synthesis model."} />}
     {state.provider === "minimax" && <MiniMaxSetup controller={controller} />}
     {state.provider === "google" && <GoogleSetup controller={controller} />}
   </div>;

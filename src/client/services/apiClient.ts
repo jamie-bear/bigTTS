@@ -1,4 +1,4 @@
-import type { GoogleOAuthStatus, OpenRouterModel, ProviderBalance, ProviderErrorDetails, ProviderId, VoiceClone } from "../types/contracts";
+import type { FishCloudVoice, GoogleOAuthStatus, OpenRouterModel, ProviderBalance, ProviderErrorDetails, ProviderId, VoiceClone } from "../types/contracts";
 
 async function request<T>(url: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { ...init, signal, headers: { "Content-Type": "application/json", ...init?.headers } });
@@ -8,7 +8,7 @@ async function request<T>(url: string, init?: RequestInit, signal?: AbortSignal)
   if (!response.ok) {
     const error = body as { error?: string; message?: string; details?: ProviderErrorDetails };
     const diagnostics = [error.details?.providerCode && `provider code ${error.details.providerCode}`, error.details?.requestId && `request ID ${error.details.requestId}`].filter(Boolean).join("; ");
-    throw Object.assign(new Error(`${error.error || error.message || `${response.status} ${response.statusText}`}${diagnostics ? ` (${diagnostics})` : ""}`), { details: error.details });
+    throw Object.assign(new Error(`${error.error || error.message || `${response.status} ${response.statusText}`}${diagnostics ? ` (${diagnostics})` : ""}`), { details: error.details, httpStatus: response.status });
   }
   return body as T;
 }
@@ -17,6 +17,14 @@ const post = <T>(url: string, body: unknown, signal?: AbortSignal) => request<T>
 
 export const api = {
   openRouterModels: (apiKey: string, signal?: AbortSignal) => post<{ models: OpenRouterModel[] }>("/api/openrouter/models", { apiKey }, signal),
+  fishVoices: (apiKey: string, signal?: AbortSignal) => post<{ voices: FishCloudVoice[] }>("/api/fish/voices", { apiKey }, signal),
+  fishVoiceStatus: (apiKey: string, voiceId: string, signal?: AbortSignal) => post<{ voice: FishCloudVoice }>("/api/fish/voices/status", { apiKey, voiceId }, signal),
+  createFishVoice: (apiKey: string, recording: { name: string; filename: string; audio: string; transcript: string }, signal?: AbortSignal) =>
+    post<{ voice: FishCloudVoice }>("/api/fish/voices/create", { apiKey, ...recording }, signal),
+  renameFishVoice: (apiKey: string, voiceId: string, name: string, signal?: AbortSignal) =>
+    post<{ voice: Pick<FishCloudVoice, "id" | "name"> }>("/api/fish/voices/rename", { apiKey, voiceId, name }, signal),
+  deleteFishVoice: (apiKey: string, voiceId: string, signal?: AbortSignal) =>
+    post<{ ok: boolean }>("/api/fish/voices/delete", { apiKey, voiceId }, signal),
   providerBalance: (provider: ProviderId, apiKey: string, signal?: AbortSignal) => post<ProviderBalance>("/api/provider/balance", { provider, apiKey }, signal),
   minimaxVoices: (apiKey: string, signal?: AbortSignal) => post<{ voices: VoiceClone[] }>("/api/minimax/voices", { apiKey }, signal),
   createMinimaxVoice: (payload: Record<string, unknown>, signal?: AbortSignal) => post<{ voice: VoiceClone }>("/api/minimax/voices/create", payload, signal),

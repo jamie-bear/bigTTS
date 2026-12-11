@@ -392,6 +392,9 @@ textarea.gemini-direction,
 textarea.gemini-direction { min-height: 96px; }
 .fish-reference small { overflow-wrap: anywhere; }
 .fish-reference [role="alert"] { color: var(--color-danger); }
+.fish-reference .selected-voice-copy > strong { overflow-wrap: anywhere; }
+.fish-reference .voice-delete-confirm strong { overflow-wrap: anywhere; }
+.fish-reference-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 
 /* Voice tools */
 .voice-library {
