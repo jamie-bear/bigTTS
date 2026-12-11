@@ -152,11 +152,14 @@ test("clears the previous Fish Audio selection and discards stale library result
   }
 });
 
-test("remembers Drama 3 voice instructions and only sends them for Drama 3", async ({ page }) => {
+test("remembers each voice's Drama 3 instructions after reopening bigTTS", async ({ page, context }) => {
   const submitted: StartNarrationCommand[] = [];
   let finishNarration: (() => void) | undefined;
-  await page.route("**/api/fish/voices", (route) => route.fulfill({ json: { voices: [] } }));
-  await page.routeWebSocket(/\/stream$/, (ws) => ws.onMessage((message) => {
+  await context.route("**/api/fish/voices", (route) => route.fulfill({ json: { voices: [
+    { id: "narrator", name: "Narrator", status: "trained" },
+    { id: "reader", name: "Reader", status: "trained" }
+  ] } }));
+  await context.routeWebSocket(/\/stream$/, (ws) => ws.onMessage((message) => {
     const command = JSON.parse(String(message));
     if (command.type === "start") {
       submitted.push(command);
@@ -167,9 +170,19 @@ test("remembers Drama 3 voice instructions and only sends them for Drama 3", asy
   await openFishProvider(page, "fish-test-key");
   const instructions = page.getByRole("textbox", { name: /Voice instructions/ });
   const picker = page.getByLabel("Fish Audio speech model");
+  const voice = page.getByLabel("Voice", { exact: true });
   const source = page.getByLabel("Book or chapter text");
   const start = page.getByRole("button", { name: "Start narration" });
-  await instructions.fill("Warm, unhurried, with quiet suspense");
+  const narratorCue = "Warm, unhurried, with quiet suspense";
+  await instructions.fill("Neutral and steady");
+  await voice.selectOption("narrator");
+  await expect(instructions).toHaveValue("");
+  await instructions.fill(narratorCue);
+  await voice.selectOption("reader");
+  await expect(instructions).toHaveValue("");
+  await instructions.fill("Bright and brisk");
+  await voice.selectOption("narrator");
+  await expect(instructions).toHaveValue(narratorCue);
   await picker.selectOption("s3-pro-free");
   await expect(instructions).toHaveCount(0);
   await source.fill("Speak with my cloud voice.");
@@ -180,16 +193,23 @@ test("remembers Drama 3 voice instructions and only sends them for Drama 3", asy
   await expect(start).toBeEnabled();
 
   await picker.selectOption("drama-3");
-  await page.reload();
-  await page.getByLabel("Fish Audio API key").fill("fish-test-key");
-  await expect(instructions).toHaveValue("Warm, unhurried, with quiet suspense");
-  await source.fill("[whisper] Leave the light on.");
-  await start.click();
+  await page.close();
+  const reopened = await context.newPage();
+  await openFishProvider(reopened, "fish-test-key");
+  const reopenedInstructions = reopened.getByRole("textbox", { name: /Voice instructions/ });
+  const reopenedVoice = reopened.getByLabel("Voice", { exact: true });
+  await expect(reopenedInstructions).toHaveValue("Neutral and steady");
+  await reopenedVoice.selectOption("reader");
+  await expect(reopenedInstructions).toHaveValue("Bright and brisk");
+  await reopenedVoice.selectOption("narrator");
+  await expect(reopenedInstructions).toHaveValue(narratorCue);
+  await reopened.getByLabel("Book or chapter text").fill("[whisper] Leave the light on.");
+  await reopened.getByRole("button", { name: "Start narration" }).click();
   await expect.poll(() => submitted.at(-1)).toMatchObject({
     text: "[whisper] Leave the light on.",
-    options: { model: "drama-3", fishVoiceInstructions: "Warm, unhurried, with quiet suspense" }
+    options: { model: "drama-3", voice: "narrator", fishVoiceInstructions: narratorCue }
   });
-  await expect(instructions).toBeDisabled();
+  await expect(reopenedInstructions).toBeDisabled();
   finishNarration?.();
-  await expect(instructions).toBeEnabled();
+  await expect(reopenedInstructions).toBeEnabled();
 });

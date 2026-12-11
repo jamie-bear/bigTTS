@@ -12,6 +12,9 @@ const CONTENT_TYPES = new Map([
 const VOICE_STATES = new Set(["created", "training", "trained", "failed"]);
 const MAX_BASE64_LENGTH = Math.ceil(FISH_AUDIO_MAX_RECORDING_BYTES / 3) * 4;
 export const FISH_AUDIO_UPLOAD_BODY_LIMIT = MAX_BASE64_LENGTH + 16_384;
+const SENTENCES = new Intl.Segmenter(undefined, { granularity: "sentence" });
+const DRAMA_3_MARKUP = /\[[^[\]]*\]|<\|phoneme_start\|>[^<]*<\|phoneme_end\|>|<\|[^|\r\n]+\|>|<\/?[a-z][\w:-]*>/giu;
+const ENGLISH_TITLES = /\b(?:Mr|Mrs|Ms|Mx|Dr|Prof|Rev|St|Sr|Jr)\.(?=[ \t]+\p{L})/giu;
 
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
 
@@ -123,12 +126,27 @@ export async function createFishAudioVoice(apiKey, { name, filename, audio, tran
   return normalizeVoice(await requestVoice("/model", apiKey, { method: "POST", body: form }));
 }
 
+function applyVoiceInstructions(text, instructions) {
+  if (!instructions) return text;
+  // Mask markup without changing its offsets so punctuation inside a cue or
+  // phoneme block does not create a sentence boundary.
+  const masked = text
+    .replace(DRAMA_3_MARKUP, (tag) => (tag.startsWith("</") ? ")" : "X").repeat(tag.length))
+    .replace(ENGLISH_TITLES, (title) => title.slice(0, -1) + " ");
+  const cue = `[${instructions}] `;
+  return Array.from(SENTENCES.segment(masked), ({ index, segment }) => {
+    const original = text.slice(index, index + segment.length);
+    if (!original.replace(DRAMA_3_MARKUP, "").trim()) return original;
+    return original.replace(/^\s*(?:<\|speaker:\d+\|>\s*)?/u, (leading) => leading + cue);
+  }).join("");
+}
+
 export async function synthesizeFishAudioSpeech(text, options, apiKey, signal) {
   return requestFishAudio("/v1/tts", apiKey, {
     method: "POST",
     headers: { "Content-Type": "application/json", model: options.model },
     body: JSON.stringify({
-      text: options.fishVoiceInstructions ? `[${options.fishVoiceInstructions}] ${text}` : text,
+      text: applyVoiceInstructions(text, options.fishVoiceInstructions),
       format: "mp3",
       sample_rate: 44_100,
       prosody: { speed: options.speed },

@@ -85,11 +85,14 @@ export function SettingsPanel({ controller }: { controller: Controller }) {
         />}
         {directFish && state.fishAudioModel === FISH_AUDIO_DRAMA_3_MODEL && <div className="field">
           <label className="field-label" htmlFor="fishVoiceInstructions">Voice instructions <em>Optional</em></label>
-          <textarea id="fishVoiceInstructions" className="narration-direction" rows={3} value={state.fishVoiceInstructions}
+          <textarea id="fishVoiceInstructions" className="narration-direction" rows={3} value={fishCloud.voiceInstructions}
             disabled={sessionActive} aria-describedby="fishVoiceInstructionsHelp"
             placeholder="Warm, unhurried, with quiet suspense"
-            onChange={(event) => actions.setFishVoiceInstructions(event.target.value)} />
-          <small id="fishVoiceInstructionsHelp" className="field-help">Describe the tone and delivery in plain language. Applies to every segment and is saved for this browser session.</small>
+            onChange={(event) => fishCloud.setVoiceInstructions(event.target.value)} />
+          <small id="fishVoiceInstructionsHelp" className="field-help">
+            {fishCloud.instructionsUnsaved ? "Browser storage could not save these instructions. They still apply to narration in this tab."
+              : "Repeats throughout narration and is saved for the selected voice in this browser."}
+          </small>
         </div>}
         <ProviderSynthesisSettings controller={controller} />
         {geminiOpenRouter && <div className="field">

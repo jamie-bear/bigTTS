@@ -40,6 +40,52 @@ export function writeCredential(provider: ProviderId, value: string, remember: b
   else sessionStorage.removeItem(PROVIDERS[provider].storageKey);
 }
 
+function fishVoiceInstructionsKey(voiceId: string) {
+  return voiceId ? `fishVoiceInstructions:voice:${voiceId}` : "fishVoiceInstructions:default";
+}
+
+export function readFishVoiceInstructions(voiceId: string): string {
+  try {
+    const saved = localStorage.getItem(fishVoiceInstructionsKey(voiceId));
+    if (saved !== null) return saved;
+  } catch {
+    // A legacy session preference can still be available.
+  }
+  try {
+    return voiceId ? "" : sessionStorage.getItem(STORAGE_KEYS.fishVoiceInstructions) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeFishVoiceInstructions(voiceId: string, value: string): boolean {
+  try {
+    localStorage.setItem(fishVoiceInstructionsKey(voiceId), value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function migrateFishVoiceInstructions() {
+  try {
+    const legacy = sessionStorage.getItem(STORAGE_KEYS.fishVoiceInstructions);
+    if (legacy === null) return;
+    if (localStorage.getItem(fishVoiceInstructionsKey("")) === null && !writeFishVoiceInstructions("", legacy)) return;
+    sessionStorage.removeItem(STORAGE_KEYS.fishVoiceInstructions);
+  } catch {
+    // Leave the session value available if persistent storage is blocked.
+  }
+}
+
+export function removeFishVoiceInstructions(voiceId: string) {
+  try {
+    localStorage.removeItem(fishVoiceInstructionsKey(voiceId));
+  } catch {
+    // A storage error must not turn a successful Fish Audio deletion into a failure.
+  }
+}
+
 export function readVoiceClones(key: "minimaxVoiceClones"): VoiceClone[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEYS[key]) ?? "[]");

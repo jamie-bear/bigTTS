@@ -35,7 +35,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
   const balanceRequestRef = useRef(0);
   stateRef.current = state;
   const fishCloud = useFishCloudVoices(state.provider === "fish" ? state.credentials.fish.trim() : "");
-  const { voices: fishVoices, selectedId: fishVoiceId, selectedUnavailable: fishVoiceUnavailable, writing: fishVoiceWriting } = fishCloud;
+  const { voices: fishVoices, selectedId: fishVoiceId, selectedUnavailable: fishVoiceUnavailable, writing: fishVoiceWriting, voiceInstructions: fishVoiceInstructions } = fishCloud;
 
   const setStatus = useCallback((status: string) => dispatch({ type: "patch", patch: { status } }), []);
 
@@ -435,8 +435,8 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     const options: NarrationOptions = {
       provider: current.provider, voice, language: current.language, speed: current.speed,
       ...(fishReference ? { fishVoiceReference: fishReference.reference } : {}),
-      ...(current.provider === "fish" && current.fishAudioModel === FISH_AUDIO_DRAMA_3_MODEL && current.fishVoiceInstructions.trim()
-        ? { fishVoiceInstructions: current.fishVoiceInstructions } : {}),
+      ...(current.provider === "fish" && current.fishAudioModel === FISH_AUDIO_DRAMA_3_MODEL && fishVoiceInstructions.trim()
+        ? { fishVoiceInstructions } : {}),
       ...(current.provider === "minimax" ? { minimax: current.minimaxSettings } : current.provider === "resemble" ? { resemble: current.resembleSettings } : {}),
       segmentChars: current.segmentChars, optimizeStreamingLatency: current.lowLatency, textNormalization: current.textNormalization,
       model: current.provider === "openrouter" ? current.openrouterModel : current.provider === "minimax" ? current.minimaxModel : current.provider === "fish" ? current.fishAudioModel : "",
@@ -469,7 +469,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     });
     sessionRef.current = session;
     session.start({ type: "start", apiKey, text: current.text.trim(), options });
-  }, [fishVoiceId, fishVoiceUnavailable, fishVoiceWriting, handleServerEvent, refreshGoogle, setStatus]);
+  }, [fishVoiceId, fishVoiceInstructions, fishVoiceUnavailable, fishVoiceWriting, handleServerEvent, refreshGoogle, setStatus]);
 
   const stopNarration = useCallback(() => {
     sessionRef.current?.cancel();
@@ -565,10 +565,6 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
         if (!isFishAudioModel(model)) return;
         sessionStorage.setItem(STORAGE_KEYS.fishAudioModel, model);
         dispatch({ type: "patch", patch: { fishAudioModel: model } });
-      },
-      setFishVoiceInstructions: (fishVoiceInstructions: string) => {
-        sessionStorage.setItem(STORAGE_KEYS.fishVoiceInstructions, fishVoiceInstructions);
-        dispatch({ type: "patch", patch: { fishVoiceInstructions } });
       },
       setFishReferenceTranscript: (transcript: string) => {
         const fishReference = stateRef.current.fishReference;

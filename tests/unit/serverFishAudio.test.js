@@ -121,12 +121,14 @@ describe("direct Fish Audio narration", () => {
     expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
   });
 
-  it("prefixes every Drama 3 segment and retry with the same voice instructions", async () => {
+  it("prefixes every Drama 3 sentence in each segment and retry with the same voice instructions", async () => {
     const fetchMock = vi.fn(async () => audioResponse())
       .mockResolvedValueOnce(json({ message: "Slow down" }, 429));
     vi.stubGlobal("fetch", fetchMock);
-    const first = "The first passage moves quietly through the empty house. ".repeat(4).trim();
-    const second = "[whisper] " + "The second passage leads down the long corridor. ".repeat(4).trim();
+    const firstSentence = "The first passage moves quietly through the empty house.";
+    const secondSentence = "The second passage leads down the long corridor.";
+    const first = Array(4).fill(firstSentence).join(" ");
+    const second = "[whisper] " + Array(4).fill(secondSentence).join(" ");
     const { session, events } = narration("drama-3", "cloud-voice", {
       text: first + "\n\n" + second, segmentChars: 300, fishVoiceInstructions: " [Warm and unhurried]\nwith quiet suspense "
     });
@@ -136,8 +138,30 @@ describe("direct Fish Audio narration", () => {
 
     const requests = fetchMock.mock.calls.map(([, request]) => JSON.parse(request.body));
     const cue = "[Warm and unhurried with quiet suspense] ";
-    expect(requests.map(({ text }) => text)).toEqual([cue + first, cue + first, cue + second]);
+    const firstDirected = Array(4).fill(cue + firstSentence).join(" ");
+    const secondDirected = [cue + "[whisper] " + secondSentence, ...Array(3).fill(cue + secondSentence)].join(" ");
+    expect(requests.map(({ text }) => text)).toEqual([firstDirected, firstDirected, secondDirected]);
     for (const request of requests) expect(request).toMatchObject({ reference_id: "cloud-voice", prosody: { speed: 1.7 } });
+  });
+
+  it("directs each spoken line and leaves authored Drama 3 cues and phonemes intact", async () => {
+    const fetchMock = vi.fn(async () => audioResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const lines = [
+      "Dr. Reed said hello. [quiet, wait... listening] Come inside.",
+      "[short pause]",
+      "<whisper>Keep the door shut.</whisper>",
+      "<|phoneme_start|>N IY1 L<|phoneme_end|> waited. 第二句。第三句。"
+    ];
+    const { events } = narration("drama-3", "cloud-voice", { text: lines.join("\n"), fishVoiceInstructions: "Warm" });
+    await vi.waitFor(() => expect(events.some(({ type }) => type === "complete")).toBe(true));
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toBe([
+      "[Warm] Dr. Reed said hello. [Warm] [quiet, wait... listening] Come inside.",
+      "[short pause]",
+      "[Warm] <whisper>Keep the door shut.</whisper>",
+      "[Warm] <|phoneme_start|>N IY1 L<|phoneme_end|> waited. [Warm] 第二句。[Warm] 第三句。"
+    ].join("\n"));
   });
 
   it.each([

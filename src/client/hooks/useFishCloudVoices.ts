@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FISH_AUDIO_MAX_RECORDING_BYTES } from "../../shared/fishAudioModels.js";
 import { api, fileToBase64 } from "../services/apiClient";
+import { migrateFishVoiceInstructions, readFishVoiceInstructions, removeFishVoiceInstructions, writeFishVoiceInstructions } from "../services/storage";
 import type { FishCloudVoice, ProviderErrorDetails } from "../types/contracts";
 
 const POLL_INTERVAL = 5_000;
@@ -39,8 +40,10 @@ function stopPolling(account: Account, voiceId: string) {
 
 export function useFishCloudVoices(apiKey: string) {
   const [library, setLibrary] = useState<Library>(EMPTY);
+  const [unsavedInstructions, setUnsavedInstructions] = useState(() => new Map<string, string>());
   const accountRef = useRef<Account | null>(null);
   const nextAccountId = useRef(0);
+  useEffect(migrateFishVoiceInstructions, []);
 
   const update = useCallback((account: Account, change: (current: Library) => Library) => {
     setLibrary((current) => current.account === account && !account.abort.signal.aborted ? change(current) : current);
@@ -134,6 +137,17 @@ export function useFishCloudVoices(apiKey: string) {
   const selectedVoice = current.voices.find(({ id }) => id === current.selectedId);
   const selectedUnavailable = Boolean(current.selectedId && selectedVoice?.status !== "trained");
   const writing = current.operation !== null && current.operation !== "loading";
+  const unsaved = unsavedInstructions.get(current.selectedId);
+  const voiceInstructions = unsaved ?? readFishVoiceInstructions(current.selectedId);
+
+  function keepUnsavedInstructions(voiceId: string, value?: string) {
+    setUnsavedInstructions((previous) => {
+      const next = new Map(previous);
+      if (value === undefined) next.delete(voiceId);
+      else next.set(voiceId, value);
+      return next;
+    });
+  }
 
   async function write(operation: WriteOperation, send: (account: Account) => Promise<Change>) {
     if (!account || accountRef.current !== account || account.busy || current.needsRefresh || account.abort.signal.aborted) return false;
@@ -144,6 +158,8 @@ export function useFishCloudVoices(apiKey: string) {
       const change = await send(account);
       if ("deleted" in change) {
         stopPolling(account, change.deleted);
+        removeFishVoiceInstructions(change.deleted);
+        keepUnsavedInstructions(change.deleted);
         update(account, (state) => ({
           ...state,
           selectedId: state.selectedId === change.deleted ? "" : state.selectedId,
@@ -184,6 +200,11 @@ export function useFishCloudVoices(apiKey: string) {
     needsRefresh: current.needsRefresh, error: current.error,
     scope: account?.id ?? 0,
     selectedVoice, selectedUnavailable, writing,
+    voiceInstructions, instructionsUnsaved: unsaved !== undefined,
+    setVoiceInstructions: (value: string) => {
+      const saved = writeFishVoiceInstructions(current.selectedId, value);
+      keepUnsavedInstructions(current.selectedId, saved ? undefined : value);
+    },
     refresh: () => account ? load(account) : Promise.resolve(),
     select: (selectedId: string) => {
       if (account) update(account, (state) => ({ ...state, selectedId }));
