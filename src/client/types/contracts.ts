@@ -52,6 +52,7 @@ export interface FishCloudVoice {
   id: string;
   name: string;
   status: "created" | "training" | "trained" | "failed";
+  drama3Instructions?: string;
 }
 
 export interface OpenRouterModel {

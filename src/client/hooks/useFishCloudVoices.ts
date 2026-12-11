@@ -6,8 +6,9 @@ import type { FishCloudVoice, ProviderErrorDetails } from "../types/contracts";
 
 const POLL_INTERVAL = 5_000;
 const POLL_LIMIT = 5 * 60_000;
-type WriteOperation = "creating" | "renaming" | "deleting";
-type Change = { voice: FishCloudVoice } | { renamed: Pick<FishCloudVoice, "id" | "name"> } | { deleted: string };
+type WriteOperation = "creating" | "renaming" | "deleting" | "savingInstructions";
+type Change = { voice: FishCloudVoice } | { renamed: Pick<FishCloudVoice, "id" | "name"> }
+  | { instructions: Pick<FishCloudVoice, "id" | "drama3Instructions"> } | { deleted: string };
 
 interface Account {
   id: number;
@@ -25,10 +26,15 @@ interface Library {
   selectedId: string;
   operation: "loading" | WriteOperation | null;
   error: string;
+  instructionError: string;
+  instructionDrafts: ReadonlyMap<string, string>;
   needsRefresh: boolean;
 }
 
-const EMPTY: Library = { account: null, voices: [], selectedId: "", operation: null, error: "", needsRefresh: false };
+const EMPTY: Library = {
+  account: null, voices: [], selectedId: "", operation: null, error: "",
+  instructionError: "", instructionDrafts: new Map(), needsRefresh: false
+};
 
 const isTraining = (voice: FishCloudVoice) => voice.status === "created" || voice.status === "training";
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -40,7 +46,7 @@ function stopPolling(account: Account, voiceId: string) {
 
 export function useFishCloudVoices(apiKey: string) {
   const [library, setLibrary] = useState<Library>(EMPTY);
-  const [unsavedInstructions, setUnsavedInstructions] = useState(() => new Map<string, string>());
+  const [defaultDraft, setDefaultDraft] = useState<string>();
   const accountRef = useRef<Account | null>(null);
   const nextAccountId = useRef(0);
   useEffect(migrateFishVoiceInstructions, []);
@@ -96,7 +102,7 @@ export function useFishCloudVoices(apiKey: string) {
     if (account.busy || account.abort.signal.aborted) return;
     account.busy = true;
     account.revision += 1;
-    update(account, (current) => ({ ...current, operation: "loading", error: "" }));
+    update(account, (current) => ({ ...current, operation: "loading", error: "", instructionError: "" }));
     try {
       const { voices } = await api.fishVoices(account.apiKey, account.abort.signal);
       update(account, (current) => ({ ...current, voices, needsRefresh: false }));
@@ -137,39 +143,42 @@ export function useFishCloudVoices(apiKey: string) {
   const selectedVoice = current.voices.find(({ id }) => id === current.selectedId);
   const selectedUnavailable = Boolean(current.selectedId && selectedVoice?.status !== "trained");
   const writing = current.operation !== null && current.operation !== "loading";
-  const unsaved = unsavedInstructions.get(current.selectedId);
-  const voiceInstructions = unsaved ?? readFishVoiceInstructions(current.selectedId);
-
-  function keepUnsavedInstructions(voiceId: string, value?: string) {
-    setUnsavedInstructions((previous) => {
-      const next = new Map(previous);
-      if (value === undefined) next.delete(voiceId);
-      else next.set(voiceId, value);
-      return next;
-    });
-  }
+  const savedInstructions = selectedVoice?.drama3Instructions;
+  const browserInstructions = savedInstructions === undefined ? readFishVoiceInstructions(current.selectedId) : "";
+  const voiceInstructions = (current.selectedId ? current.instructionDrafts.get(current.selectedId) ?? savedInstructions : defaultDraft)
+    ?? browserInstructions;
+  const instructionsDirty = Boolean(selectedVoice && (browserInstructions || voiceInstructions.trim() !== (savedInstructions ?? "")));
 
   async function write(operation: WriteOperation, send: (account: Account) => Promise<Change>) {
     if (!account || accountRef.current !== account || account.busy || current.needsRefresh || account.abort.signal.aborted) return false;
     account.busy = true;
     account.revision += 1;
-    update(account, (state) => ({ ...state, operation, error: "" }));
+    update(account, (state) => ({ ...state, operation, error: "", instructionError: "" }));
     try {
       const change = await send(account);
       if ("deleted" in change) {
         stopPolling(account, change.deleted);
         removeFishVoiceInstructions(change.deleted);
-        keepUnsavedInstructions(change.deleted);
-        update(account, (state) => ({
-          ...state,
-          selectedId: state.selectedId === change.deleted ? "" : state.selectedId,
-          voices: state.voices.filter(({ id }) => id !== change.deleted)
-        }));
+        update(account, (state) => {
+          const instructionDrafts = new Map(state.instructionDrafts);
+          instructionDrafts.delete(change.deleted);
+          return { ...state, instructionDrafts,
+            selectedId: state.selectedId === change.deleted ? "" : state.selectedId,
+            voices: state.voices.filter(({ id }) => id !== change.deleted) };
+        });
       } else if ("renamed" in change) {
         update(account, (state) => ({
           ...state,
           voices: state.voices.map((voice) => voice.id === change.renamed.id ? { ...voice, name: change.renamed.name } : voice)
         }));
+      } else if ("instructions" in change) {
+        removeFishVoiceInstructions(change.instructions.id);
+        update(account, (state) => {
+          const instructionDrafts = new Map(state.instructionDrafts);
+          instructionDrafts.delete(change.instructions.id);
+          return { ...state, instructionDrafts,
+            voices: state.voices.map((voice) => voice.id === change.instructions.id ? { ...voice, ...change.instructions } : voice) };
+        });
       } else {
         const voice = change.voice;
         update(account, (state) => ({
@@ -184,9 +193,10 @@ export function useFishCloudVoices(apiKey: string) {
       const failure = error as { details?: ProviderErrorDetails; httpStatus?: number };
       const status = failure.details?.status ?? failure.httpStatus;
       const needsRefresh = !status || status >= 500;
+      const errorMessage = `${message(error)}${needsRefresh ? " Refresh the cloud voice library before trying again." : ""}`;
       update(account, (state) => ({
         ...state, needsRefresh,
-        error: `${message(error)}${needsRefresh ? " Refresh the cloud voice library before trying again." : ""}`
+        ...(operation === "savingInstructions" ? { instructionError: errorMessage } : { error: errorMessage })
       }));
       return false;
     } finally {
@@ -200,14 +210,23 @@ export function useFishCloudVoices(apiKey: string) {
     needsRefresh: current.needsRefresh, error: current.error,
     scope: account?.id ?? 0,
     selectedVoice, selectedUnavailable, writing,
-    voiceInstructions, instructionsUnsaved: unsaved !== undefined,
+    voiceInstructions, instructionsDirty, instructionsSaved: savedInstructions !== undefined, instructionError: current.instructionError,
+    defaultInstructionsUnsaved: defaultDraft !== undefined,
     setVoiceInstructions: (value: string) => {
-      const saved = writeFishVoiceInstructions(current.selectedId, value);
-      keepUnsavedInstructions(current.selectedId, saved ? undefined : value);
+      if (!current.selectedId) {
+        setDefaultDraft(writeFishVoiceInstructions("", value) ? undefined : value);
+      } else if (account && selectedVoice && !account.busy) {
+        update(account, (state) => ({ ...state, instructionError: "",
+          instructionDrafts: new Map(state.instructionDrafts).set(selectedVoice.id, value) }));
+      }
     },
+    saveVoiceInstructions: () => selectedVoice && instructionsDirty && write("savingInstructions", async ({ apiKey, abort }) => {
+      const { voice } = await api.saveFishVoiceInstructions(apiKey, selectedVoice.id, voiceInstructions, abort.signal);
+      return { instructions: { id: voice.id, drama3Instructions: voice.drama3Instructions } };
+    }),
     refresh: () => account ? load(account) : Promise.resolve(),
     select: (selectedId: string) => {
-      if (account) update(account, (state) => ({ ...state, selectedId }));
+      if (account) update(account, (state) => ({ ...state, selectedId, instructionError: "" }));
     },
     create: (name: string, file: File, transcript: string) => write("creating", async ({ apiKey, abort }) => {
       if (!file.size || file.size > FISH_AUDIO_MAX_RECORDING_BYTES) {

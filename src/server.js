@@ -15,7 +15,7 @@ import {
 import { getOpenRouterGeminiCapabilities } from "./shared/geminiModels.js";
 import { FISH_AUDIO_DEFAULT_MODEL, FISH_AUDIO_DRAMA_3_MODEL, isFishAudioModel } from "./shared/fishAudioModels.js";
 import { supportsFishVoiceCloning } from "./shared/fishVoiceReference.js";
-import { createFishAudioVoice, deleteFishAudioVoice, FISH_AUDIO_UPLOAD_BODY_LIMIT, getFishAudioVoice, listFishAudioVoices, renameFishAudioVoice, synthesizeFishAudioSpeech } from "./server/fishAudio.js";
+import { createFishAudioVoice, deleteFishAudioVoice, FISH_AUDIO_UPLOAD_BODY_LIMIT, getFishAudioVoice, listFishAudioVoices, renameFishAudioVoice, saveFishAudioVoiceInstructions, synthesizeFishAudioSpeech } from "./server/fishAudio.js";
 import { createFishInputReferences, openRouterErrorDetails, requestOpenRouterSpeech } from "./server/openRouterSpeech.js";
 import { createSmartRetry, runSmartRetry, isOpenRouterGemini, isTextRejection } from "./server/smartRetry.js";
 import { MINIMAX_MODELS, MINIMAX_LANGUAGES, MINIMAX_MAX_CHARS, RESEMBLE_MAX_CHARS, minimaxLanguageSupported, normalizeMinimaxSettings, normalizeResembleSettings, normalizeCloneSettings } from "./shared/speechSettings.js";
@@ -419,6 +419,9 @@ async function handleFishAudioVoices(req, res, pathname) {
         break;
       case "/api/fish/voices/rename":
         sendJson(res, 200, { voice: await renameFishAudioVoice(apiKey, body.voiceId, body.name) });
+        break;
+      case "/api/fish/voices/instructions":
+        sendJson(res, 200, { voice: await saveFishAudioVoiceInstructions(apiKey, body.voiceId, body.instructions) });
         break;
       case "/api/fish/voices/delete":
         await deleteFishAudioVoice(apiKey, body.voiceId);

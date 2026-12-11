@@ -86,13 +86,23 @@ export function SettingsPanel({ controller }: { controller: Controller }) {
         {directFish && state.fishAudioModel === FISH_AUDIO_DRAMA_3_MODEL && <div className="field">
           <label className="field-label" htmlFor="fishVoiceInstructions">Voice instructions <em>Optional</em></label>
           <textarea id="fishVoiceInstructions" className="narration-direction" rows={3} value={fishCloud.voiceInstructions}
-            disabled={sessionActive} aria-describedby="fishVoiceInstructionsHelp"
+            disabled={sessionActive || fishCloud.writing || Boolean(fishCloud.selectedId && (!fishCloud.selectedVoice || fishCloud.operation === "loading"))}
+            aria-describedby="fishVoiceInstructionsHelp"
             placeholder="Warm, unhurried, with quiet suspense"
             onChange={(event) => fishCloud.setVoiceInstructions(event.target.value)} />
           <small id="fishVoiceInstructionsHelp" className="field-help">
-            {fishCloud.instructionsUnsaved ? "Browser storage could not save these instructions. They still apply to narration in this tab."
-              : "Repeats throughout narration and is saved for the selected voice in this browser."}
+            {fishCloud.selectedId ? "Repeats throughout narration. Anyone who can view the Fish Audio voice can see its saved instructions."
+              : fishCloud.defaultInstructionsUnsaved ? "Browser storage could not save these instructions. They still apply to narration in this tab."
+              : "Repeats throughout narration. Instructions for Provider default are saved in this browser."}
           </small>
+          {fishCloud.selectedVoice && <div className="voice-inline-actions">
+            <Button type="button" disabled={sessionActive || fishCloud.operation !== null || fishCloud.needsRefresh || !fishCloud.instructionsDirty}
+              onClick={() => void fishCloud.saveVoiceInstructions()}>
+              {fishCloud.operation === "savingInstructions" ? "Saving…" : "Save to Fish Audio"}
+            </Button>
+            {fishCloud.instructionsSaved && !fishCloud.instructionsDirty && <small role="status">Saved to Fish Audio</small>}
+          </div>}
+          {fishCloud.instructionError && <small role="alert">{fishCloud.instructionError}</small>}
         </div>}
         <ProviderSynthesisSettings controller={controller} />
         {geminiOpenRouter && <div className="field">

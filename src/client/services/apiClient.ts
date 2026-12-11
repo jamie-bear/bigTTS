@@ -23,6 +23,8 @@ export const api = {
     post<{ voice: FishCloudVoice }>("/api/fish/voices/create", { apiKey, ...recording }, signal),
   renameFishVoice: (apiKey: string, voiceId: string, name: string, signal?: AbortSignal) =>
     post<{ voice: Pick<FishCloudVoice, "id" | "name"> }>("/api/fish/voices/rename", { apiKey, voiceId, name }, signal),
+  saveFishVoiceInstructions: (apiKey: string, voiceId: string, instructions: string, signal?: AbortSignal) =>
+    post<{ voice: Pick<FishCloudVoice, "id" | "drama3Instructions"> }>("/api/fish/voices/instructions", { apiKey, voiceId, instructions }, signal),
   deleteFishVoice: (apiKey: string, voiceId: string, signal?: AbortSignal) =>
     post<{ ok: boolean }>("/api/fish/voices/delete", { apiKey, voiceId }, signal),
   providerBalance: (provider: ProviderId, apiKey: string, signal?: AbortSignal) => post<ProviderBalance>("/api/provider/balance", { provider, apiKey }, signal),

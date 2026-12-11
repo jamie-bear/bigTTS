@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNarrationSession } from "../../src/server.js";
-import { createFishAudioVoice, deleteFishAudioVoice, getFishAudioVoice, listFishAudioVoices, renameFishAudioVoice } from "../../src/server/fishAudio.js";
+import { createFishAudioVoice, deleteFishAudioVoice, getFishAudioVoice, listFishAudioVoices, renameFishAudioVoice, saveFishAudioVoiceInstructions } from "../../src/server/fishAudio.js";
 
 const MP3 = new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0]);
 const voice = (id, state = "trained", type = "tts") => ({ _id: id, title: "Narrator", state, type });
@@ -68,6 +68,35 @@ describe("Fish Audio cloud voice management", () => {
       ["https://api.fish.audio/model/cloud-voice", "PATCH", JSON.stringify({ title: "New name" })],
       ["https://api.fish.audio/model/cloud-voice", "DELETE", undefined]
     ]);
+  });
+
+  it("saves, reads, replaces, and clears Drama 3 instructions alongside the original description", async () => {
+    const original = "Australian narrator.\r\n\r\nUse for audiobooks.";
+    const record = { ...voice("cloud-voice"), description: original, tags: ["English"] };
+    const fetchMock = vi.fn(async (url, { method, body }) => {
+      if (method === "PATCH") {
+        expect(url).toBe("https://api.fish.audio/model/cloud-voice");
+        expect(Object.keys(JSON.parse(body))).toEqual(["description"]);
+        record.description = JSON.parse(body).description;
+        return new Response(null, { status: 204 });
+      }
+      return url.includes("?self=true") ? json({ items: [record] }) : json(record);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const instructions = "Warm, with a \"smile\".\nFinish quietly.";
+    await expect(saveFishAudioVoiceInstructions("fish-key", "cloud-voice", ` ${instructions} `)).resolves.toEqual({
+      id: "cloud-voice", drama3Instructions: instructions
+    });
+    expect(record.description).toBe(`${original}\n\nbigTTS Drama 3 instructions: ${JSON.stringify(instructions)}`);
+    await expect(listFishAudioVoices("fish-key")).resolves.toMatchObject([{ drama3Instructions: instructions }]);
+
+    record.description += "\n\nNotes added in Fish Audio.";
+    await saveFishAudioVoiceInstructions("fish-key", "cloud-voice", "Brisk");
+    expect(record.description).toBe(`${original}\n\nbigTTS Drama 3 instructions: "Brisk"\n\nNotes added in Fish Audio.`);
+    await saveFishAudioVoiceInstructions("fish-key", "cloud-voice", "");
+    await expect(getFishAudioVoice("fish-key", "cloud-voice")).resolves.toMatchObject({ drama3Instructions: "" });
+    expect(record.description).toBe(`${original}\n\nbigTTS Drama 3 instructions: ""\n\nNotes added in Fish Audio.`);
   });
 });
 

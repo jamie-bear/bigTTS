@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { FishCloudVoice, StartNarrationCommand } from "../../src/client/types/contracts";
 
 const recording = readFileSync(new URL("../fixtures/segment-tone.mp3", import.meta.url));
@@ -152,20 +152,39 @@ test("clears the previous Fish Audio selection and discards stale library result
   }
 });
 
-test("remembers each voice's Drama 3 instructions after reopening bigTTS", async ({ page, context }) => {
+test("loads each voice's saved Drama 3 instructions in a separate browser session", async ({ page, context, browser, baseURL, viewport, isMobile }) => {
   const submitted: StartNarrationCommand[] = [];
-  let finishNarration: (() => void) | undefined;
-  await context.route("**/api/fish/voices", (route) => route.fulfill({ json: { voices: [
+  const voices: FishCloudVoice[] = [
     { id: "narrator", name: "Narrator", status: "trained" },
     { id: "reader", name: "Reader", status: "trained" }
-  ] } }));
-  await context.routeWebSocket(/\/stream$/, (ws) => ws.onMessage((message) => {
-    const command = JSON.parse(String(message));
-    if (command.type === "start") {
-      submitted.push(command);
-      finishNarration = () => ws.send(JSON.stringify({ type: "complete" }));
-    }
-  }));
+  ];
+  let finishNarration: (() => void) | undefined;
+  let rejectFirstSave = true;
+  async function mockCloud(session: BrowserContext) {
+    await session.route("**/api/fish/voices", (route) => route.fulfill({ json: { voices } }));
+    await session.route("**/api/fish/voices/instructions", (route) => {
+      const { apiKey, voiceId, instructions } = route.request().postDataJSON();
+      const voice = voices.find(({ id }) => id === voiceId);
+      expect(apiKey).toBe("fish-test-key");
+      if (rejectFirstSave) {
+        rejectFirstSave = false;
+        return route.fulfill({ status: 502, json: { error: "Fish Audio: try again", details: { status: 429 } } });
+      }
+      if (!voice) return route.fulfill({ status: 404 });
+      voice.drama3Instructions = instructions;
+      return route.fulfill({ json: { voice } });
+    });
+    await session.routeWebSocket(/\/stream$/, (ws) => ws.onMessage((message) => {
+      const command = JSON.parse(String(message));
+      if (command.type === "start") {
+        submitted.push(command);
+        finishNarration = () => ws.send(JSON.stringify({ type: "complete" }));
+      }
+    }));
+  }
+  const narratorCue = "Warm, unhurried, with quiet suspense";
+  await context.addInitScript((cue) => localStorage.setItem("fishVoiceInstructions:voice:narrator", cue), narratorCue);
+  await mockCloud(context);
 
   await openFishProvider(page, "fish-test-key");
   const instructions = page.getByRole("textbox", { name: /Voice instructions/ });
@@ -173,14 +192,22 @@ test("remembers each voice's Drama 3 instructions after reopening bigTTS", async
   const voice = page.getByLabel("Voice", { exact: true });
   const source = page.getByLabel("Book or chapter text");
   const start = page.getByRole("button", { name: "Start narration" });
-  const narratorCue = "Warm, unhurried, with quiet suspense";
+  const save = page.getByRole("button", { name: "Save to Fish Audio" });
+  const saved = page.getByText("Saved to Fish Audio", { exact: true });
   await instructions.fill("Neutral and steady");
+  await expect(save).toHaveCount(0);
   await voice.selectOption("narrator");
-  await expect(instructions).toHaveValue("");
-  await instructions.fill(narratorCue);
+  await expect(instructions).toHaveValue(narratorCue);
+  await save.click();
+  await expect(page.getByText("Fish Audio: try again")).toBeVisible();
+  await expect(instructions).toHaveValue(narratorCue);
+  await save.click();
+  await expect(saved).toBeVisible();
   await voice.selectOption("reader");
   await expect(instructions).toHaveValue("");
   await instructions.fill("Bright and brisk");
+  await save.click();
+  await expect(saved).toBeVisible();
   await voice.selectOption("narrator");
   await expect(instructions).toHaveValue(narratorCue);
   await picker.selectOption("s3-pro-free");
@@ -192,24 +219,36 @@ test("remembers each voice's Drama 3 instructions after reopening bigTTS", async
   finishNarration?.();
   await expect(start).toBeEnabled();
 
-  await picker.selectOption("drama-3");
-  await page.close();
-  const reopened = await context.newPage();
-  await openFishProvider(reopened, "fish-test-key");
-  const reopenedInstructions = reopened.getByRole("textbox", { name: /Voice instructions/ });
-  const reopenedVoice = reopened.getByLabel("Voice", { exact: true });
-  await expect(reopenedInstructions).toHaveValue("Neutral and steady");
-  await reopenedVoice.selectOption("reader");
-  await expect(reopenedInstructions).toHaveValue("Bright and brisk");
-  await reopenedVoice.selectOption("narrator");
-  await expect(reopenedInstructions).toHaveValue(narratorCue);
-  await reopened.getByLabel("Book or chapter text").fill("[whisper] Leave the light on.");
-  await reopened.getByRole("button", { name: "Start narration" }).click();
-  await expect.poll(() => submitted.at(-1)).toMatchObject({
-    text: "[whisper] Leave the light on.",
-    options: { model: "drama-3", voice: "narrator", fishVoiceInstructions: narratorCue }
-  });
-  await expect(reopenedInstructions).toBeDisabled();
-  finishNarration?.();
-  await expect(reopenedInstructions).toBeEnabled();
+  const secondSession = await browser.newContext({ baseURL, viewport, isMobile });
+  try {
+    await mockCloud(secondSession);
+    const reopened = await secondSession.newPage();
+    await openFishProvider(reopened, "fish-test-key");
+    const reopenedInstructions = reopened.getByRole("textbox", { name: /Voice instructions/ });
+    const reopenedVoice = reopened.getByLabel("Voice", { exact: true });
+    await expect(reopenedInstructions).toHaveValue("");
+    await reopenedVoice.selectOption("reader");
+    await expect(reopenedInstructions).toHaveValue("Bright and brisk");
+    await reopenedVoice.selectOption("narrator");
+    await expect(reopenedInstructions).toHaveValue(narratorCue);
+    await reopened.getByLabel("Book or chapter text").fill("[whisper] Leave the light on.");
+    await reopened.getByRole("button", { name: "Start narration" }).click();
+    await expect.poll(() => submitted.at(-1)).toMatchObject({
+      text: "[whisper] Leave the light on.",
+      options: { model: "drama-3", voice: "narrator", fishVoiceInstructions: narratorCue }
+    });
+    await expect(reopenedInstructions).toBeDisabled();
+    finishNarration?.();
+    await expect(reopenedInstructions).toBeEnabled();
+    await reopenedInstructions.fill("");
+    await reopened.getByRole("button", { name: "Save to Fish Audio" }).click();
+    await expect(reopened.getByText("Saved to Fish Audio", { exact: true })).toBeVisible();
+    expect(voices[0].drama3Instructions).toBe("");
+
+    await picker.selectOption("drama-3");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(instructions).toHaveValue("");
+  } finally {
+    await secondSession.close();
+  }
 });

@@ -15,14 +15,29 @@ export const FISH_AUDIO_UPLOAD_BODY_LIMIT = MAX_BASE64_LENGTH + 16_384;
 const SENTENCES = new Intl.Segmenter(undefined, { granularity: "sentence" });
 const DRAMA_3_MARKUP = /\[[^[\]]*\]|<\|phoneme_start\|>[^<]*<\|phoneme_end\|>|<\|[^|\r\n]+\|>|<\/?[a-z][\w:-]*>/giu;
 const ENGLISH_TITLES = /\b(?:Mr|Mrs|Ms|Mx|Dr|Prof|Rev|St|Sr|Jr)\.(?=[ \t]+\p{L})/giu;
+const INSTRUCTIONS_LABEL = "bigTTS Drama 3 instructions: ";
+const INSTRUCTIONS_ENTRY = /(^|\r?\n\r?\n)bigTTS Drama 3 instructions: ("[^\r\n]*")(?=\r?\n|$)/gu;
 
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+
+function readInstructionsEntry(description) {
+  if (typeof description !== "string") return undefined;
+  for (const match of description.matchAll(INSTRUCTIONS_ENTRY)) {
+    try {
+      return { match, instructions: JSON.parse(match[2]) };
+    } catch {
+      // Leave malformed or manually written entries in the description.
+    }
+  }
+}
 
 function normalizeVoice(voice) {
   if (voice?.type !== "tts" || typeof voice._id !== "string" || !voice._id.trim() || !VOICE_STATES.has(voice.state)) {
     throw new Error("Fish Audio returned incomplete voice information.");
   }
-  return { id: voice._id, name: String(voice.title || voice._id), status: voice.state };
+  const entry = readInstructionsEntry(voice.description);
+  return { id: voice._id, name: String(voice.title || voice._id), status: voice.state,
+    ...(entry ? { drama3Instructions: entry.instructions } : {}) };
 }
 
 function requireField(value, message) {
@@ -93,6 +108,33 @@ export async function renameFishAudioVoice(apiKey, voiceId, name) {
     read: (response) => response.arrayBuffer()
   });
   return { id: voiceId.trim(), name: title };
+}
+
+export async function saveFishAudioVoiceInstructions(apiKey, voiceId, value) {
+  if (typeof value !== "string") throw badRequest("Voice instructions must be text.");
+  const path = voicePath(voiceId);
+  const record = await requestVoice(path, apiKey);
+  const voice = normalizeVoice(record);
+  const description = record.description ?? "";
+  if (typeof description !== "string" || voice.id !== voiceId.trim()) {
+    throw new Error("Fish Audio returned incomplete voice information.");
+  }
+  const instructions = value.trim();
+  const entry = readInstructionsEntry(description);
+  // An explicit empty value prevents older browser copies from returning after a clear.
+  const line = INSTRUCTIONS_LABEL + JSON.stringify(instructions);
+  const updatedDescription = entry
+    ? description.replace(entry.match[0], () => entry.match[1] + line)
+    : description ? `${description}\n\n${line}` : line;
+  if (updatedDescription !== description) {
+    await requestVoice(path, apiKey, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ description: updatedDescription }),
+      read: (response) => response.arrayBuffer()
+    });
+  }
+  return { id: voice.id, drama3Instructions: instructions };
 }
 
 export async function deleteFishAudioVoice(apiKey, voiceId) {
