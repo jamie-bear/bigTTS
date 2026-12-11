@@ -1,8 +1,15 @@
 import { PROVIDERS, activeSegmentLimits, isGoogleProvider } from "../config/providers";
 import { readCredentials, readProvider, readVoiceClones, readMinimaxSettings, readResembleSettings, readCloneSettings, STORAGE_KEYS } from "../services/storage";
 import { MINIMAX_MODELS, type MinimaxSettings, type ResembleSettings, type CloneSettings } from "../../shared/speechSettings.js";
+import type { FishVoiceReference } from "../../shared/fishVoiceReference.js";
 import type { ProviderErrorDetails, TextOmission } from "../types/contracts";
 import type { GoogleAccessMethod, GoogleOAuthStatus, NarrationPhase, OpenRouterModel, ProviderBalance, ProviderId, SegmentFailure, SelectOption, StitchedAudio, VoiceClone } from "../types/contracts";
+
+export type FishReferenceSelection = { name: string } & (
+  | { status: "reading" }
+  | { status: "invalid"; error: string }
+  | { status: "ready"; reference: FishVoiceReference }
+);
 
 export interface AppState {
   minimaxSettings: MinimaxSettings;
@@ -26,6 +33,7 @@ export interface AppState {
   openrouterModel: string;
   openrouterModels: OpenRouterModel[];
   openrouterVoiceOptions: Record<string, SelectOption[]>;
+  fishReference: FishReferenceSelection | null;
   geminiPreviousContext: boolean;
   geminiFollowingContext: boolean;
   geminiNarratorDirection: string;
@@ -84,6 +92,7 @@ export function createInitialState(): AppState {
     openrouterModel: sessionStorage.getItem(STORAGE_KEYS.openrouterModel) ?? "",
     openrouterModels: [],
     openrouterVoiceOptions: {},
+    fishReference: null,
     geminiPreviousContext: readStoredBoolean(STORAGE_KEYS.geminiPreviousContext, legacyGeminiContinuity),
     geminiFollowingContext: readStoredBoolean(STORAGE_KEYS.geminiFollowingContext, legacyGeminiContinuity),
     geminiNarratorDirection: sessionStorage.getItem(STORAGE_KEYS.geminiNarratorDirection) ?? "",
@@ -113,6 +122,7 @@ function readStoredBoolean(key: string, fallback: boolean) {
 
 export type AppAction =
   | { type: "patch"; patch: Partial<AppState> }
+  | { type: "fish-reference-read"; pending: FishReferenceSelection; result: FishReferenceSelection }
   | { type: "provider"; provider: ProviderId }
   | { type: "credential"; provider: ProviderId; value: string }
   | { type: "remember"; provider: ProviderId; value: boolean }
@@ -121,7 +131,13 @@ export type AppAction =
 export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case "patch": return { ...state, ...action.patch };
-    case "credential": return { ...state, credentials: { ...state.credentials, [action.provider]: action.value } };
+    case "fish-reference-read":
+      return state.fishReference === action.pending ? { ...state, fishReference: action.result } : state;
+    case "credential": return {
+      ...state,
+      credentials: { ...state.credentials, [action.provider]: action.value },
+      fishReference: action.provider === "openrouter" && action.value !== state.credentials.openrouter ? null : state.fishReference
+    };
     case "remember": return { ...state, rememberCredential: { ...state.rememberCredential, [action.provider]: action.value } };
     case "segment": return {
       ...state,
@@ -136,6 +152,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         provider: action.provider,
+        fishReference: action.provider === "openrouter" ? state.fishReference : null,
         googleAccessMethod: action.provider === "google" ? "oauth" : action.provider === "gemini" ? "api-key" : state.googleAccessMethod,
         voice: action.provider === "minimax" ? state.minimaxVoices[0]?.id || "" : isGoogleProvider(state.provider) && isGoogleProvider(action.provider) ? state.voice : config.defaultVoice,
         language: config.defaultLanguage,

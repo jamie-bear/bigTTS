@@ -4,10 +4,11 @@ import { api, fileToBase64 } from "../services/apiClient";
 import { AudioEngine } from "../services/audioEngine";
 import { NarrationSession } from "../services/narrationSession";
 import { STORAGE_KEYS, writeCredential, writeVoiceClones } from "../services/storage";
-import { appReducer, createInitialState } from "../state/appState";
+import { appReducer, createInitialState, type FishReferenceSelection } from "../state/appState";
 import type { GoogleAccessMethod, NarrationOptions, ProviderId, SelectOption, ServerEvent, VoiceClone } from "../types/contracts";
 import { minimaxLanguageSupported, minimaxEmotionSupported, minimaxPrice, normalizeMinimaxSettings, normalizeResembleSettings, type MinimaxSettings, type ResembleSettings, type CloneSettings } from "../../shared/speechSettings.js";
 import { validateCloneFile } from "../services/cloneAudio";
+import { FISH_REFERENCE_MAX_BYTES, FISH_REFERENCE_MAX_MIB, supportsFishVoiceCloning } from "../../shared/fishVoiceReference.js";
 
 const MAX_MINIMAX_SAMPLE_BYTES = 20 * 1024 * 1024;
 
@@ -115,17 +116,22 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
       try {
         if (current.provider === "openrouter") {
           if (!key) {
-            dispatch({ type: "patch", patch: { openrouterModels: [], openrouterVoiceOptions: {}, openrouterModel: "", voice: "" } });
+            dispatch({ type: "patch", patch: { openrouterModels: [], openrouterVoiceOptions: {}, openrouterModel: "", voice: "", fishReference: null } });
             return;
           }
           const { models } = await api.openRouterModels(key, controller.signal);
           if (controller.signal.aborted || stateRef.current.provider !== "openrouter") return;
           const voiceMap = Object.fromEntries(models.map((model) => [model.id, sortVoiceOptions(model.voices || [])]));
-          const preferred = models.some((model) => model.id === current.openrouterModel) ? current.openrouterModel : models[0]?.id || "";
+          const latest = stateRef.current;
+          const preferred = models.some((model) => model.id === latest.openrouterModel) ? latest.openrouterModel : models[0]?.id || "";
           if (preferred) sessionStorage.setItem(STORAGE_KEYS.openrouterModel, preferred);
           const options = voiceMap[preferred] || [];
           const limits = activeSegmentLimits("openrouter", preferred);
-          dispatch({ type: "patch", patch: { openrouterModels: models, openrouterVoiceOptions: voiceMap, openrouterModel: preferred, voice: options[0]?.value || "", segmentChars: limits.defaultSegmentChars } });
+          dispatch({ type: "patch", patch: {
+            openrouterModels: models, openrouterVoiceOptions: voiceMap, openrouterModel: preferred, voice: options[0]?.value || "",
+            segmentChars: limits.defaultSegmentChars,
+            ...(supportsFishVoiceCloning(preferred) ? {} : { fishReference: null })
+          } });
           setStatus(models.length ? `Loaded ${models.length.toLocaleString()} OpenRouter speech models.` : "No OpenRouter speech models were returned.");
         } else if (current.provider === "resemble") {
           if (!key) { dispatch({ type: "patch", patch: { resembleVoices: [], voice: "" } }); return; }
@@ -170,6 +176,9 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
   }, [setStatus]);
 
   const providerConfig = PROVIDERS[state.provider];
+  const fishVoiceCloning = state.provider === "openrouter" && Boolean(state.credentials.openrouter.trim())
+    && supportsFishVoiceCloning(state.openrouterModel)
+    && state.openrouterModels.some(({ id }) => id === state.openrouterModel);
   const openrouterBaseVoices = state.openrouterVoiceOptions[state.openrouterModel] || providerConfig.voices;
   const voiceOptions = useMemo<SelectOption[]>(() => {
     let options: SelectOption[];
@@ -218,7 +227,29 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     sessionStorage.setItem(STORAGE_KEYS.openrouterModel, model);
     const limits = activeSegmentLimits("openrouter", model);
     const options = stateRef.current.openrouterVoiceOptions[model] || [];
-    dispatch({ type: "patch", patch: { openrouterModel: model, voice: options[0]?.value || "", segmentChars: limits.defaultSegmentChars } });
+    dispatch({ type: "patch", patch: {
+      openrouterModel: model, voice: options[0]?.value || "", segmentChars: limits.defaultSegmentChars,
+      ...(supportsFishVoiceCloning(model) ? {} : { fishReference: null })
+    } });
+  }, []);
+
+  const setFishReference = useCallback(async (file?: File) => {
+    if (!file) {
+      dispatch({ type: "patch", patch: { fishReference: null } });
+      return;
+    }
+    const pending: FishReferenceSelection = { name: file.name, status: "reading" };
+    dispatch({ type: "patch", patch: { fishReference: pending } });
+    try {
+      const format = file.name.split(".").at(-1)?.toLowerCase();
+      if (!file.name.includes(".") || (format !== "wav" && format !== "mp3")) throw new Error("Choose a WAV or MP3 reference recording.");
+      if (!file.size || file.size > FISH_REFERENCE_MAX_BYTES) throw new Error(`Choose a nonempty recording of ${FISH_REFERENCE_MAX_MIB} MiB or less.`);
+      const audio = await fileToBase64(file);
+      if (!audio) throw new Error("Could not read the reference recording.");
+      dispatch({ type: "fish-reference-read", pending, result: { name: file.name, status: "ready", reference: { format, audio } } });
+    } catch (error) {
+      dispatch({ type: "fish-reference-read", pending, result: { name: file.name, status: "invalid", error: errorMessage(error) } });
+    }
   }, []);
 
   const setMinimaxModel = useCallback((model: string) => {
@@ -363,6 +394,8 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     if (!apiKey && !(current.provider === "google" && googleOAuth.connected)) return setStatus(current.provider === "google" ? "Connect Google before starting narration." : `Add your ${PROVIDERS[current.provider].credentialLabel}.`);
     if (!current.text.trim()) return setStatus("Paste text or load a .txt file.");
     if (current.provider === "openrouter" && !current.openrouterModel) return setStatus("Select an OpenRouter speech model before starting narration.");
+    const fishReference = current.provider === "openrouter" && supportsFishVoiceCloning(current.openrouterModel) ? current.fishReference : null;
+    if (fishReference && fishReference.status !== "ready") return;
     const voice = current.provider === "resemble" || current.provider === "minimax"
       ? current.voiceIdOverrides[current.provider].trim() || current.voice
       : current.voice;
@@ -379,6 +412,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
     writeCredential(current.provider, apiKey, current.rememberCredential[current.provider]);
     const options: NarrationOptions = {
       provider: current.provider, voice, language: current.language, speed: current.speed,
+      ...(fishReference ? { fishVoiceReference: fishReference.reference } : {}),
       ...(current.provider === "minimax" ? { minimax: current.minimaxSettings } : current.provider === "resemble" ? { resemble: current.resembleSettings } : {}),
       segmentChars: current.segmentChars, optimizeStreamingLatency: current.lowLatency, textNormalization: current.textNormalization,
       model: current.provider === "openrouter" ? current.openrouterModel : current.provider === "minimax" ? current.minimaxModel : "",
@@ -484,7 +518,7 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
   }, [providerConfig.costPerMillionChars, state.provider, state.minimaxModel, state.segmentChars, state.text.length]);
 
   return {
-    state, providerConfig, voiceOptions, hasVoiceGenderMetadata, stats,
+    state, providerConfig, voiceOptions, hasVoiceGenderMetadata, stats, fishVoiceCloning,
     limits: activeSegmentLimits(state.provider, state.openrouterModel),
     actions: {
       setMinimaxSettings: (patch: Partial<MinimaxSettings>) => {
@@ -502,7 +536,14 @@ export function useBigTtsController(audioRef: React.RefObject<HTMLAudioElement |
         sessionStorage.setItem(STORAGE_KEYS.cloneSettings, JSON.stringify(cloneSettings));
         dispatch({ type: "patch", patch: { cloneSettings } });
       },
-      selectProvider, setGoogleAccessMethod, setCredential, setRememberCredential, selectOpenRouterModel, setMinimaxModel,
+      selectProvider, setGoogleAccessMethod, setCredential, setRememberCredential, selectOpenRouterModel, setMinimaxModel, setFishReference,
+      setFishReferenceTranscript: (transcript: string) => {
+        const fishReference = stateRef.current.fishReference;
+        if (fishReference?.status === "ready") dispatch({
+          type: "patch",
+          patch: { fishReference: { ...fishReference, reference: { ...fishReference.reference, transcript } } }
+        });
+      },
       setText: (text: string) => dispatch({ type: "patch", patch: { text } }),
       setVoice: (voice: string) => dispatch({ type: "patch", patch: { voice } }),
       setVoiceIdOverride: (value: string) => {

@@ -43,6 +43,74 @@ const response = () => new Response(JSON.stringify({
 describe("server narration pause state", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each(["fish-audio/s2.1-pro", "fish-audio/s2.1-pro-free:free", "fish-audio/s3-pro:free"])("uses the same %s reference for every segment and retry", async (model) => {
+    const mp3 = new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0]);
+    const fetchMock = vi.fn(async () => new Response(mp3, { headers: { "Content-Type": "audio/mpeg" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Provider returned 400" } }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new FakeClient();
+    const session = createNarrationSession(client);
+    const audio = Buffer.from(mp3).toString("base64");
+    session.handleClientMessage({
+      type: "start",
+      apiKey: "test-key",
+      text: "First sentence. ".repeat(20) + "\n\n" + "Second sentence. ".repeat(20),
+      options: { ...options, provider: "openrouter", model, fishVoiceReference: { format: "mp3", audio, transcript: "  Reference speech.  " } }
+    });
+
+    await vi.waitFor(() => expect(client.events("complete")).toHaveLength(1));
+    expect(client.events("meta")[0]).toMatchObject({ audioEncoding: "mpeg" });
+    expect(client.events("segmentDone").length).toBeGreaterThan(1);
+    const requests = fetchMock.mock.calls.map(([url, request]) => {
+      expect(url).toBe("https://openrouter.ai/api/v1/audio/speech");
+      const body = JSON.parse(request.body);
+      expect(body).not.toHaveProperty("voice");
+      expect(body).toMatchObject({
+        model, response_format: "mp3", provider: { only: ["fish-audio"] },
+        input_references: [
+          { type: "input_audio", input_audio: { data: `data:audio/mpeg;base64,${audio}` } },
+          { type: "text", text: "Reference speech." }
+        ]
+      });
+      return body.input;
+    });
+    expect(requests[1]).toBe(requests[0]);
+    expect(requests.at(-1)).toContain("Second sentence.");
+  });
+
+  it("uses the Fish Audio provider default when no reference or voice is selected", async () => {
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x64])));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new FakeClient();
+    const session = createNarrationSession(client);
+    session.handleClientMessage({
+      type: "start", apiKey: "test-key", text: "Use the default voice.",
+      options: { ...options, provider: "openrouter", model: "fish-audio/s3-pro:free", voice: "" }
+    });
+
+    await vi.waitFor(() => expect(client.events("complete")).toHaveLength(1));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).not.toHaveProperty("voice");
+    expect(body).not.toHaveProperty("input_references");
+  });
+
+  it.each([
+    ["fish-audio/s2.1-pro", "The reference recording contents must match"],
+    ["google/gemini-3.1-flash-tts-preview", "Select a supported Fish Audio model"]
+  ])("rejects invalid or unsupported references for %s before contacting OpenRouter", async (model, error) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new FakeClient();
+    const session = createNarrationSession(client);
+    session.handleClientMessage({
+      type: "start", apiKey: "test-key", text: "Read this.",
+      options: { ...options, provider: "openrouter", model, fishVoiceReference: { format: "wav", audio: "AQIDBA==" } }
+    });
+
+    await vi.waitFor(() => expect(client.events("error")[0]?.message).toContain(error));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("rejects direct Google credentials when no local OAuth refresh token exists", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

@@ -13,7 +13,8 @@ import {
   sanitizeNarratorDirection
 } from "./server/geminiContinuity.js";
 import { getOpenRouterGeminiCapabilities } from "./shared/geminiModels.js";
-import { openRouterErrorDetails, requestOpenRouterSpeech } from "./server/openRouterSpeech.js";
+import { supportsFishVoiceCloning } from "./shared/fishVoiceReference.js";
+import { createFishInputReferences, openRouterErrorDetails, requestOpenRouterSpeech } from "./server/openRouterSpeech.js";
 import { createSmartRetry, runSmartRetry, isOpenRouterGemini, isTextRejection } from "./server/smartRetry.js";
 import { MINIMAX_MODELS, MINIMAX_LANGUAGES, MINIMAX_MAX_CHARS, RESEMBLE_MAX_CHARS, minimaxLanguageSupported, normalizeMinimaxSettings, normalizeResembleSettings, normalizeCloneSettings } from "./shared/speechSettings.js";
 import { withProviderTimeout, providerError, parseMiniMaxJson, stringifyMiniMaxPayload, miniMaxFileId, validateCloneAudio, decodeMiniMaxAudio, decodeResembleWav, buildResembleData, splitResembleText } from "./server/providerContracts.js";
@@ -1447,6 +1448,7 @@ export function createNarrationSession(client) {
     state.paused = false;
     state.recoverableError = null;
     state.smartRetry = null;
+    state.options.fishInputReferences = undefined;
     sendJsonWs(client, { type: "complete" });
 
     closeUpstream();
@@ -1462,6 +1464,7 @@ export function createNarrationSession(client) {
     state.pauseRequested = false;
     state.paused = false;
     state.recoverableError = null;
+    state.options.fishInputReferences = undefined;
 
     if (state.currentRequest) {
       state.currentRequest.abort();
@@ -1512,6 +1515,7 @@ export function createNarrationSession(client) {
     state.pauseRequested = false;
     state.paused = false;
     state.recoverableError = null;
+    state.options.fishInputReferences = undefined;
     closeUpstream();
     sendJsonWs(client, { type: "error", message: error.message || String(error), details: error.details });
   }
@@ -1535,12 +1539,13 @@ export function createNarrationSession(client) {
 
 export function sanitizeOptions(raw) {
   const provider = sanitizeProvider(raw.provider);
+  const model = provider === "openrouter" ? String(raw.model || "").trim() : provider === "minimax" ? sanitizeMiniMaxModel(raw.model) : "";
   const defaultVoice = provider === "google"
     ? "Enceladus"
     : provider === "gemini"
       ? "Enceladus"
       : provider === "openrouter"
-        ? "alloy"
+        ? (supportsFishVoiceCloning(model) ? "" : "alloy")
         : provider === "resemble"
           ? ""
           : provider === "minimax"
@@ -1552,7 +1557,8 @@ export function sanitizeOptions(raw) {
   if (!Number.isFinite(speed)) throw new Error("Reading speed must be a number.");
   const optimizeStreamingLatency = raw.optimizeStreamingLatency ? 1 : 0;
   const textNormalization = provider === "xai" && Boolean(raw.textNormalization);
-  const model = provider === "openrouter" ? String(raw.model || "").trim() : provider === "minimax" ? sanitizeMiniMaxModel(raw.model) : "";
+  const fishInputReferences = raw.fishVoiceReference == null ? undefined
+    : createFishInputReferences(raw.fishVoiceReference, provider === "openrouter" ? model : "");
   if (provider === "minimax" && !minimaxLanguageSupported(language, model)) throw new Error(`Language ${language} is not supported by ${model}.`);
   const minimax = provider === "minimax" ? normalizeMinimaxSettings(raw.minimax, model) : undefined;
   const resemble = provider === "resemble" ? normalizeResembleSettings(raw.resemble) : undefined;
@@ -1578,6 +1584,7 @@ export function sanitizeOptions(raw) {
     resemble,
     model,
     voice,
+    fishInputReferences,
     language: language || "auto",
     speed,
     segmentChars,
@@ -1805,7 +1812,9 @@ async function synthesizeOpenRouterSpeech(segment, options, apiKey, signal) {
     body: {
       model: options.model,
       input: segment.text,
-      voice: options.voice,
+      ...(options.fishInputReferences
+        ? { input_references: options.fishInputReferences, provider: { only: ["fish-audio"] } }
+        : options.voice ? { voice: options.voice } : {}),
       response_format: getOpenRouterResponseFormat(options.model),
       speed: options.speed
     },
@@ -1988,6 +1997,7 @@ function providerLabel(provider) {
 
 function inferOpenRouterVoices(model) {
   const discovered = extractVoiceValues(model);
+  if (supportsFishVoiceCloning(model?.id) && !discovered.length) return [{ value: "", label: "Provider default" }];
   const fallback = getOpenRouterFallbackVoices(model?.id || model?.name || "");
   const values = discovered.length ? discovered : fallback;
   return values.map((voice) => ({ value: voice, label: formatVoiceLabel(voice) }));

@@ -7,12 +7,14 @@ import { Button, Disclosure, SelectField, Slider, Switch } from "./ui/Controls";
 import { Icon } from "./ui/Icon";
 import type { SegmentFailure } from "../types/contracts";
 import { minimaxLanguageSupported } from "../../shared/speechSettings.js";
+import { FISH_REFERENCE_MAX_MIB, FISH_REFERENCE_MAX_TRANSCRIPT_CHARS } from "../../shared/fishVoiceReference.js";
 import { ProviderSynthesisSettings } from "./ProviderSynthesisSettings";
 
 type Controller = ReturnType<typeof useBigTtsController>;
 
 export function SettingsPanel({ controller }: { controller: Controller }) {
-  const { state, providerConfig, voiceOptions, hasVoiceGenderMetadata, limits, actions } = controller;
+  const { state, providerConfig, voiceOptions, hasVoiceGenderMetadata, limits, fishVoiceCloning, actions } = controller;
+  const hasFishReference = fishVoiceCloning && Boolean(state.fishReference);
   const lowLatencyAvailable = Boolean(providerConfig.supportsLowLatency);
   const textNormalizationAvailable = Boolean(providerConfig.supportsTextNormalization);
   const unavailableCapabilityCount = Number(!lowLatencyAvailable) + Number(!textNormalizationAvailable);
@@ -37,7 +39,8 @@ export function SettingsPanel({ controller }: { controller: Controller }) {
     <section className="card setup-card" aria-labelledby="settings-heading">
       <div className="compact-heading"><div className="heading-icon"><Icon name="settings" /></div><div><p className="eyebrow">Configuration</p><h2 id="settings-heading">Voice & synthesis</h2></div></div>
       <form className="settings" aria-label="Narration settings" onSubmit={(event) => event.preventDefault()}>
-        <SelectField id="voice" label="Voice" options={voiceOptions} value={state.voice} onChange={(event) => actions.setVoice(event.target.value)} helper={hasVoiceGenderMetadata ? "Gender is shown as text only where provider metadata is available." : undefined} />
+        <SelectField id="voice" label="Voice" options={voiceOptions} value={state.voice} disabled={hasFishReference} onChange={(event) => actions.setVoice(event.target.value)} helper={hasFishReference ? "Remove the reference recording to use a voice from this list." : hasVoiceGenderMetadata ? "Gender is shown as text only where provider metadata is available." : undefined} />
+        {fishVoiceCloning && <FishVoiceClone controller={controller} sessionActive={sessionActive} />}
         {state.discoveryWarning && <p role="status" className="field-help">{state.discoveryWarning}</p>}
         {state.provider === "resemble" && state.resembleVoices.some((voice) => voice.unavailableReason?.includes("Ultra")) && <p className="field-help">Some voices require an upgrade to Resemble Ultra. <a href="https://app.resemble.ai/hub/voices" target="_blank" rel="noreferrer">Open Resemble Voices</a> to upgrade them.</p>}
         {(state.provider === "resemble" || state.provider === "minimax") && <div className="field">
@@ -93,7 +96,7 @@ export function SettingsPanel({ controller }: { controller: Controller }) {
 }
 
 export function NarrationOutput({ controller, audioRef }: { controller: Controller; audioRef: RefObject<HTMLAudioElement | null> }) {
-  const { state, actions } = controller;
+  const { state, fishVoiceCloning, actions } = controller;
   const sessionActive = state.phase === "connecting" || state.phase === "generating" || state.phase === "pausing" || state.phase === "paused" || state.phase === "recoverable";
   const canPause = state.phase === "connecting" || state.phase === "generating";
   const pauseLabel = state.phase === "paused" ? "Resume generation" : state.phase === "pausing" ? "Pausing..." : "Pause generation";
@@ -101,6 +104,7 @@ export function NarrationOutput({ controller, audioRef }: { controller: Controll
   const extension = state.stitchedAudio?.extension.toUpperCase() || (pcm ? "WAV" : "MP3");
   const partial = state.audioAvailable && state.phase !== "completed";
   const idleStatus = (state.provider === "minimax" || state.provider === "resemble") && state.status !== "Idle" ? state.status : "Narration audio appears here once you start. Progress, playback, and download unlock as segments arrive.";
+  const fishReferencePending = fishVoiceCloning && state.fishReference !== null && state.fishReference.status !== "ready";
   return <aside className="output-panel" aria-label="Narration output">
     <section className="card output-card" aria-labelledby="output-heading">
       <div className="compact-heading output-heading"><div className="heading-icon"><Icon name="audio" /></div><div><p className="eyebrow">Output</p><h2 id="output-heading">Narration</h2></div><span className={`phase-badge phase-${state.phase}`}>{state.phase}</span></div>
@@ -127,7 +131,7 @@ export function NarrationOutput({ controller, audioRef }: { controller: Controll
       </dl></details>}
       <AudioPlayer audioRef={audioRef} available={state.audioAvailable} />
       <div className="transport">
-        <Button id="startButton" type="button" className="primary transport-primary" disabled={sessionActive} onClick={() => void actions.startNarration()}><Icon name="play" />Start narration</Button>
+        <Button id="startButton" type="button" className="primary transport-primary" disabled={sessionActive || fishReferencePending} onClick={() => void actions.startNarration()}><Icon name="play" />Start narration</Button>
         <div className="transport-row">
           <Button type="button" disabled={!canPause && state.phase !== "paused"} onClick={state.phase === "paused" ? actions.resumeGeneration : actions.pauseGeneration}><Icon name={state.phase === "paused" ? "play" : "pause"} />{pauseLabel}</Button>
           <Button type="button" disabled={!sessionActive} onClick={actions.stopNarration}><Icon name="stop" />Stop</Button>
@@ -245,6 +249,31 @@ function MiniMaxVoiceManager({ controller }: { controller: Controller }) {
       <p className="voice-clone-policy">Only clone voices you have permission to use. Source audio: 10 seconds–5 minutes. Prompt audio: under 8 seconds, with its transcript. MP3, M4A or WAV; each file at most 20 MB. Use a new clone within 7 days to keep it. First use incurs a separate $1.50 cloning charge. No preview is generated automatically.</p>
       <Button type="button" className="primary create-voice-button" disabled={state.operationBusy} onClick={() => void actions.saveMinimaxClone({ name, languageModel, promptText, validationText, source, prompt })}><Icon name="check" />{state.operationBusy ? "Creating voice…" : "Create voice"}</Button>
     </div>}
+  </Disclosure>;
+}
+
+function FishVoiceClone({ controller, sessionActive }: { controller: Controller; sessionActive: boolean }) {
+  const { state, actions } = controller;
+  const reference = state.fishReference;
+  return <Disclosure className="voice-tools-panel" summary={<><Icon name="user" />Voice cloning</>} meta={reference?.status === "ready" ? "Reference ready" : undefined} bodyClassName="voice-library fish-reference">
+    <p id="fishReferenceHelp" className="voice-clone-policy">Choose a short, clear WAV or MP3 recording up to {FISH_REFERENCE_MAX_MIB} MiB. Use a voice you have permission to clone. OpenRouter and Fish Audio receive the recording with each narration segment.</p>
+    <div className="field">
+      <label htmlFor="fishReferenceAudio">Reference recording</label>
+      <input id="fishReferenceAudio" type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" disabled={sessionActive} aria-describedby="fishReferenceHelp" aria-invalid={reference?.status === "invalid" || undefined}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) void actions.setFishReference(file);
+          event.currentTarget.value = "";
+        }} />
+      {reference?.status === "reading" && <small role="status">Reading reference recording…</small>}
+      {reference?.status === "invalid" && <small role="alert">{reference.error}</small>}
+      {reference?.status === "ready" && <small className="field-help">{reference.name}</small>}
+    </div>
+    {reference?.status === "ready" && <div className="field">
+      <label className="field-label" htmlFor="fishReferenceTranscript">Reference transcript <em>Optional</em></label>
+      <textarea id="fishReferenceTranscript" rows={3} disabled={sessionActive} maxLength={FISH_REFERENCE_MAX_TRANSCRIPT_CHARS} value={reference.reference.transcript || ""} onChange={(event) => actions.setFishReferenceTranscript(event.target.value)} />
+    </div>}
+    {reference && <Button type="button" disabled={sessionActive} onClick={() => void actions.setFishReference()}>Remove reference</Button>}
   </Disclosure>;
 }
 

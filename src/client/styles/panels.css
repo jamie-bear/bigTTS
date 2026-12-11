@@ -376,8 +376,8 @@
   font-weight: var(--weight-medium);
 }
 
-textarea.gemini-direction {
-  min-height: 96px;
+textarea.gemini-direction,
+.fish-reference textarea {
   padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -389,7 +389,11 @@ textarea.gemini-direction {
   resize: vertical;
 }
 
-/* MiniMax voice library */
+textarea.gemini-direction { min-height: 96px; }
+.fish-reference small { overflow-wrap: anywhere; }
+.fish-reference [role="alert"] { color: var(--color-danger); }
+
+/* Voice tools */
 .voice-library {
   display: grid;
   gap: var(--space-3);

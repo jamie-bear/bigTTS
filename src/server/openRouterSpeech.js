@@ -1,3 +1,6 @@
+import { FISH_REFERENCE_MAX_BYTES, FISH_REFERENCE_MAX_MIB, FISH_REFERENCE_MAX_TRANSCRIPT_CHARS, supportsFishVoiceCloning } from "../shared/fishVoiceReference.js";
+import { matchesAudioFormat } from "./providerContracts.js";
+
 const DEFAULT_RETRY_DELAYS = [350, 900];
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504, 529]);
 const RETRYABLE_ERROR_TYPES = new Set([
@@ -8,6 +11,32 @@ const RETRYABLE_ERROR_TYPES = new Set([
   "timeout",
   "unmapped"
 ]);
+
+export function createFishInputReferences(reference, model) {
+  if (!supportsFishVoiceCloning(model)) throw new Error("Select a supported Fish Audio model to use a voice reference.");
+
+  const { format, audio, transcript } = reference;
+  if (format !== "wav" && format !== "mp3") throw new Error("Choose a WAV or MP3 reference recording.");
+  if (typeof audio !== "string" || !audio || audio.length % 4 !== 0) {
+    throw new Error("The reference recording must contain valid base64 audio.");
+  }
+  if (audio.length > Math.ceil(FISH_REFERENCE_MAX_BYTES / 3) * 4) {
+    throw new Error(`The reference recording must be ${FISH_REFERENCE_MAX_MIB} MiB or smaller.`);
+  }
+  const bytes = Buffer.from(audio, "base64");
+  if (bytes.length > FISH_REFERENCE_MAX_BYTES) throw new Error(`The reference recording must be ${FISH_REFERENCE_MAX_MIB} MiB or smaller.`);
+  if (bytes.toString("base64") !== audio || !matchesAudioFormat(bytes, format)) {
+    throw new Error("The reference recording contents must match the selected WAV or MP3 format.");
+  }
+  if (transcript !== undefined && (typeof transcript !== "string" || transcript.length > FISH_REFERENCE_MAX_TRANSCRIPT_CHARS)) {
+    throw new Error("The reference transcript must be 10,000 characters or fewer.");
+  }
+
+  const mimeType = format === "wav" ? "audio/wav" : "audio/mpeg";
+  const references = [{ type: "input_audio", input_audio: { data: `data:${mimeType};base64,${audio}` } }];
+  if (transcript?.trim()) references.push({ type: "text", text: transcript.trim() });
+  return references;
+}
 
 export async function requestOpenRouterSpeech(options) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;

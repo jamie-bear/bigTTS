@@ -1,4 +1,5 @@
 import type { MinimaxSettings, ResembleSettings } from "../../shared/speechSettings.js";
+import type { FishVoiceReference } from "../../shared/fishVoiceReference.js";
 export type ProviderId = "gemini" | "xai" | "google" | "openrouter" | "resemble" | "minimax";
 export type GoogleAccessMethod = "api-key" | "oauth";
 
@@ -70,6 +71,7 @@ export interface ProviderBalance {
 }
 
 export interface NarrationOptions {
+  fishVoiceReference?: FishVoiceReference;
   minimax?: MinimaxSettings;
   resemble?: ResembleSettings;
   provider: ProviderId;

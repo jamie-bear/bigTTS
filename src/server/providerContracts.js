@@ -75,11 +75,15 @@ export function validateCloneAudio(base64, filename) {
   const audio = Buffer.from(base64, "base64");
   if (!audio.length || audio.length > MINIMAX_MAX_AUDIO_BYTES) throw new Error("Voice recording must be nonempty and 20 MB or smaller.");
   const ext = String(filename).split(".").at(-1)?.toLowerCase();
-  const wav = audio.length >= 12 && audio.toString("ascii", 0, 4) === "RIFF" && audio.toString("ascii", 8, 12) === "WAVE";
-  const m4a = audio.length >= 12 && audio.toString("ascii", 4, 8) === "ftyp";
-  const mp3 = audio.toString("ascii", 0, 3) === "ID3" || (audio.length >= 4 && audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0 && (audio[1] & 0x06) !== 0);
-  if (!((ext === "wav" && wav) || (ext === "m4a" && m4a) || (ext === "mp3" && mp3))) throw new Error("Recording contents must match a supported MP3, M4A or WAV file.");
+  if (!matchesAudioFormat(audio, ext)) throw new Error("Recording contents must match a supported MP3, M4A or WAV file.");
   return { audio, contentType: ext === "wav" ? "audio/wav" : ext === "m4a" ? "audio/mp4" : "audio/mpeg" };
+}
+
+export function matchesAudioFormat(audio, format) {
+  if (format === "wav") return audio.length >= 12 && audio.toString("ascii", 0, 4) === "RIFF" && audio.toString("ascii", 8, 12) === "WAVE";
+  if (format === "m4a") return audio.length >= 12 && audio.toString("ascii", 4, 8) === "ftyp";
+  return format === "mp3" && (audio.toString("ascii", 0, 3) === "ID3"
+    || (audio.length >= 4 && audio[0] === 0xff && (audio[1] & 0xe0) === 0xe0 && (audio[1] & 0x06) !== 0));
 }
 
 export function decodeMiniMaxAudio(value) {
