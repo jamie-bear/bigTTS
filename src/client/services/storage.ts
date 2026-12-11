@@ -7,6 +7,7 @@ export const STORAGE_KEYS = {
   googleAccessMethod: "googleAccessMethod",
   openrouterModel: "openrouterModel",
   fishAudioModel: "fishAudioModel",
+  fishVoiceInstructions: "fishVoiceInstructions",
   geminiContinuity: "openrouterGeminiContinuity",
   geminiPreviousContext: "openrouterGeminiPreviousContext",
   geminiFollowingContext: "openrouterGeminiFollowingContext",

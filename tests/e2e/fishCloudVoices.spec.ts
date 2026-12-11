@@ -151,3 +151,45 @@ test("clears the previous Fish Audio selection and discards stale library result
     releaseStale();
   }
 });
+
+test("remembers Drama 3 voice instructions and only sends them for Drama 3", async ({ page }) => {
+  const submitted: StartNarrationCommand[] = [];
+  let finishNarration: (() => void) | undefined;
+  await page.route("**/api/fish/voices", (route) => route.fulfill({ json: { voices: [] } }));
+  await page.routeWebSocket(/\/stream$/, (ws) => ws.onMessage((message) => {
+    const command = JSON.parse(String(message));
+    if (command.type === "start") {
+      submitted.push(command);
+      finishNarration = () => ws.send(JSON.stringify({ type: "complete" }));
+    }
+  }));
+
+  await openFishProvider(page, "fish-test-key");
+  const instructions = page.getByRole("textbox", { name: /Voice instructions/ });
+  const picker = page.getByLabel("Fish Audio speech model");
+  const source = page.getByLabel("Book or chapter text");
+  const start = page.getByRole("button", { name: "Start narration" });
+  await instructions.fill("Warm, unhurried, with quiet suspense");
+  await picker.selectOption("s3-pro-free");
+  await expect(instructions).toHaveCount(0);
+  await source.fill("Speak with my cloud voice.");
+  await start.click();
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0].options).not.toHaveProperty("fishVoiceInstructions");
+  finishNarration?.();
+  await expect(start).toBeEnabled();
+
+  await picker.selectOption("drama-3");
+  await page.reload();
+  await page.getByLabel("Fish Audio API key").fill("fish-test-key");
+  await expect(instructions).toHaveValue("Warm, unhurried, with quiet suspense");
+  await source.fill("[whisper] Leave the light on.");
+  await start.click();
+  await expect.poll(() => submitted.at(-1)).toMatchObject({
+    text: "[whisper] Leave the light on.",
+    options: { model: "drama-3", fishVoiceInstructions: "Warm, unhurried, with quiet suspense" }
+  });
+  await expect(instructions).toBeDisabled();
+  finishNarration?.();
+  await expect(instructions).toBeEnabled();
+});

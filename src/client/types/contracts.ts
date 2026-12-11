@@ -78,6 +78,7 @@ export interface ProviderBalance {
 
 export interface NarrationOptions {
   fishVoiceReference?: FishVoiceReference;
+  fishVoiceInstructions?: string;
   minimax?: MinimaxSettings;
   resemble?: ResembleSettings;
   provider: ProviderId;

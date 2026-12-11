@@ -1,4 +1,5 @@
-export const FISH_AUDIO_DEFAULT_MODEL = "drama-3";
+export const FISH_AUDIO_DRAMA_3_MODEL = "drama-3";
+export const FISH_AUDIO_DEFAULT_MODEL = FISH_AUDIO_DRAMA_3_MODEL;
 export const FISH_AUDIO_MAX_RECORDING_BYTES = 20 * 1024 * 1024;
 
 export const FISH_AUDIO_MODELS = [

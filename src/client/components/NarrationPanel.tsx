@@ -9,6 +9,7 @@ import { Button, Disclosure, SelectField, Slider, Switch } from "./ui/Controls";
 import { Icon } from "./ui/Icon";
 import type { SegmentFailure } from "../types/contracts";
 import { minimaxLanguageSupported } from "../../shared/speechSettings.js";
+import { FISH_AUDIO_DRAMA_3_MODEL } from "../../shared/fishAudioModels.js";
 import { ProviderSynthesisSettings } from "./ProviderSynthesisSettings";
 
 type Controller = ReturnType<typeof useBigTtsController>;
@@ -82,6 +83,14 @@ export function SettingsPanel({ controller }: { controller: Controller }) {
             {!providerConfig.supportsSpeed && <small>This provider does not accept a reading-speed setting.</small>}
           </>}
         />}
+        {directFish && state.fishAudioModel === FISH_AUDIO_DRAMA_3_MODEL && <div className="field">
+          <label className="field-label" htmlFor="fishVoiceInstructions">Voice instructions <em>Optional</em></label>
+          <textarea id="fishVoiceInstructions" className="narration-direction" rows={3} value={state.fishVoiceInstructions}
+            disabled={sessionActive} aria-describedby="fishVoiceInstructionsHelp"
+            placeholder="Warm, unhurried, with quiet suspense"
+            onChange={(event) => actions.setFishVoiceInstructions(event.target.value)} />
+          <small id="fishVoiceInstructionsHelp" className="field-help">Describe the tone and delivery in plain language. Applies to every segment and is saved for this browser session.</small>
+        </div>}
         <ProviderSynthesisSettings controller={controller} />
         {geminiOpenRouter && <div className="field">
           <Switch id="autoSmartRetry" label="Auto smart retry" checked={state.autoSmartRetry} disabled={sessionActive} onChange={(event) => actions.setAutoSmartRetry(event.target.checked)} />
@@ -91,7 +100,7 @@ export function SettingsPanel({ controller }: { controller: Controller }) {
           <Switch id="geminiPreviousContext" label="Send previous segment context" disabled={!neighboringContext} checked={neighboringContext && state.geminiPreviousContext} onChange={(event) => actions.setGeminiPreviousContext(event.target.checked)} />
           <Switch id="geminiFollowingContext" label="Send following segment context" disabled={!neighboringContext} checked={neighboringContext && state.geminiFollowingContext} onChange={(event) => actions.setGeminiFollowingContext(event.target.checked)} />
           <small>{neighboringContext ? "Each enabled direction sends a compact, silent excerpt to help sustain delivery. Disable either direction if neighboring text causes Gemini to reject a segment." : "Gemini 3.8 repeats delivery settings for style-based continuity. Neighboring excerpts are unsupported by this integration; audio history is not carried between requests."}</small>
-          <label htmlFor="geminiNarratorDirection"><span>Narrator direction <em>Optional</em></span><textarea className="gemini-direction" id="geminiNarratorDirection" maxLength={800} value={state.geminiNarratorDirection} onChange={(event) => actions.setGeminiNarratorDirection(event.target.value)} placeholder="For example: Warm, intimate literary narration with restrained emotion." /></label>
+          <label htmlFor="geminiNarratorDirection"><span>Narrator direction <em>Optional</em></span><textarea className="narration-direction" id="geminiNarratorDirection" maxLength={800} value={state.geminiNarratorDirection} onChange={(event) => actions.setGeminiNarratorDirection(event.target.value)} placeholder="For example: Warm, intimate literary narration with restrained emotion." /></label>
           <small>Keep this compatible with the selected voice. The same direction is repeated for every segment. {state.geminiNarratorDirection.length}/800</small>
         </Disclosure>}
         <div className="capability-list" aria-label="Provider capabilities">

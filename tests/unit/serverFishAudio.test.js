@@ -71,7 +71,7 @@ describe("Fish Audio cloud voice management", () => {
   });
 });
 
-function narration(model, voiceId = "cloud-voice") {
+function narration(model, voiceId = "cloud-voice", { text = "Read this with my narrator.", ...settings } = {}) {
   const events = [];
   const chunks = [];
   const session = createNarrationSession({
@@ -79,8 +79,8 @@ function narration(model, voiceId = "cloud-voice") {
     send(value) { if (Buffer.isBuffer(value)) chunks.push(value); else events.push(JSON.parse(value)); }
   });
   session.handleClientMessage({
-    type: "start", apiKey: "fish-key", text: "Read this with my narrator.",
-    options: { provider: "fish", model, voice: voiceId, speed: 1.7 }
+    type: "start", apiKey: "fish-key", text,
+    options: { provider: "fish", model, voice: voiceId, speed: 1.7, ...settings }
   });
   return { session, events, chunks };
 }
@@ -119,6 +119,37 @@ describe("direct Fish Audio narration", () => {
     session.handleClientMessage({ type: "retrySegment" });
     await vi.waitFor(() => expect(events.some(({ type }) => type === "complete")).toBe(true));
     expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
+  });
+
+  it("prefixes every Drama 3 segment and retry with the same voice instructions", async () => {
+    const fetchMock = vi.fn(async () => audioResponse())
+      .mockResolvedValueOnce(json({ message: "Slow down" }, 429));
+    vi.stubGlobal("fetch", fetchMock);
+    const first = "The first passage moves quietly through the empty house. ".repeat(4).trim();
+    const second = "[whisper] " + "The second passage leads down the long corridor. ".repeat(4).trim();
+    const { session, events } = narration("drama-3", "cloud-voice", {
+      text: first + "\n\n" + second, segmentChars: 300, fishVoiceInstructions: " [Warm and unhurried]\nwith quiet suspense "
+    });
+    await vi.waitFor(() => expect(events.find(({ type }) => type === "segmentFailed")).toBeDefined());
+    session.handleClientMessage({ type: "retrySegment" });
+    await vi.waitFor(() => expect(events.some(({ type }) => type === "complete")).toBe(true));
+
+    const requests = fetchMock.mock.calls.map(([, request]) => JSON.parse(request.body));
+    const cue = "[Warm and unhurried with quiet suspense] ";
+    expect(requests.map(({ text }) => text)).toEqual([cue + first, cue + first, cue + second]);
+    for (const request of requests) expect(request).toMatchObject({ reference_id: "cloud-voice", prosody: { speed: 1.7 } });
+  });
+
+  it.each([
+    ["s3-pro", "Warm and unhurried"],
+    ["drama-3", " [ ] "]
+  ])("sends the original text with %s when voice instructions do not apply", async (model, fishVoiceInstructions) => {
+    const fetchMock = vi.fn(async () => audioResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const text = "[quietly] Read this with my narrator.";
+    const { events } = narration(model, "cloud-voice", { text, fishVoiceInstructions });
+    await vi.waitFor(() => expect(events.some(({ type }) => type === "complete")).toBe(true));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toBe(text);
   });
 
   it("defaults to Drama 3 and the provider voice when omitted and rejects unknown model IDs", async () => {

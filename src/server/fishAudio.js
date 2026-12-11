@@ -128,7 +128,7 @@ export async function synthesizeFishAudioSpeech(text, options, apiKey, signal) {
     method: "POST",
     headers: { "Content-Type": "application/json", model: options.model },
     body: JSON.stringify({
-      text,
+      text: options.fishVoiceInstructions ? `[${options.fishVoiceInstructions}] ${text}` : text,
       format: "mp3",
       sample_rate: 44_100,
       prosody: { speed: options.speed },

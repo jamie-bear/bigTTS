@@ -37,6 +37,7 @@ export interface AppState {
   openrouterVoiceOptions: Record<string, SelectOption[]>;
   fishReference: FishReferenceSelection | null;
   fishAudioModel: string;
+  fishVoiceInstructions: string;
   geminiPreviousContext: boolean;
   geminiFollowingContext: boolean;
   geminiNarratorDirection: string;
@@ -98,6 +99,7 @@ export function createInitialState(): AppState {
     openrouterVoiceOptions: {},
     fishReference: null,
     fishAudioModel: isFishAudioModel(fishAudioModel) ? fishAudioModel : FISH_AUDIO_DEFAULT_MODEL,
+    fishVoiceInstructions: sessionStorage.getItem(STORAGE_KEYS.fishVoiceInstructions) ?? "",
     geminiPreviousContext: readStoredBoolean(STORAGE_KEYS.geminiPreviousContext, legacyGeminiContinuity),
     geminiFollowingContext: readStoredBoolean(STORAGE_KEYS.geminiFollowingContext, legacyGeminiContinuity),
     geminiNarratorDirection: sessionStorage.getItem(STORAGE_KEYS.geminiNarratorDirection) ?? "",

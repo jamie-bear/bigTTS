@@ -13,7 +13,7 @@ import {
   sanitizeNarratorDirection
 } from "./server/geminiContinuity.js";
 import { getOpenRouterGeminiCapabilities } from "./shared/geminiModels.js";
-import { FISH_AUDIO_DEFAULT_MODEL, isFishAudioModel } from "./shared/fishAudioModels.js";
+import { FISH_AUDIO_DEFAULT_MODEL, FISH_AUDIO_DRAMA_3_MODEL, isFishAudioModel } from "./shared/fishAudioModels.js";
 import { supportsFishVoiceCloning } from "./shared/fishVoiceReference.js";
 import { createFishAudioVoice, deleteFishAudioVoice, FISH_AUDIO_UPLOAD_BODY_LIMIT, getFishAudioVoice, listFishAudioVoices, renameFishAudioVoice, synthesizeFishAudioSpeech } from "./server/fishAudio.js";
 import { createFishInputReferences, openRouterErrorDetails, requestOpenRouterSpeech } from "./server/openRouterSpeech.js";
@@ -1621,6 +1621,9 @@ export function sanitizeOptions(raw) {
   const textNormalization = provider === "xai" && Boolean(raw.textNormalization);
   const fishInputReferences = raw.fishVoiceReference == null ? undefined
     : createFishInputReferences(raw.fishVoiceReference, provider === "openrouter" ? model : "");
+  const fishVoiceInstructions = provider === "fish" && model === FISH_AUDIO_DRAMA_3_MODEL && typeof raw.fishVoiceInstructions === "string"
+    ? normalizeText(raw.fishVoiceInstructions).replace(/[[\]]/g, " ").replace(/\s+/gu, " ").trim()
+    : "";
   if (provider === "minimax" && !minimaxLanguageSupported(language, model)) throw new Error(`Language ${language} is not supported by ${model}.`);
   const minimax = provider === "minimax" ? normalizeMinimaxSettings(raw.minimax, model) : undefined;
   const resemble = provider === "resemble" ? normalizeResembleSettings(raw.resemble) : undefined;
@@ -1647,6 +1650,7 @@ export function sanitizeOptions(raw) {
     model,
     voice,
     fishInputReferences,
+    fishVoiceInstructions,
     language: language || "auto",
     speed,
     segmentChars,
