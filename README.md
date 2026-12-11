@@ -127,7 +127,7 @@ Enter a name and choose **Save voice** to keep the recording and transcript in t
 
 ### Fish Audio direct API
 
-Select **Fish Audio** as the provider and enter a Fish Audio API key. The model picker includes S3 Pro Free (the default), S3 Pro, S2.1 Pro Free, S2.1 Pro, S2 Pro, Drama 3, and legacy S1. Paid models use Fish Audio API credit. Fish Audio routes legacy S1 requests to S3 Pro after December 31, 2026. [Quickstart](https://docs.fish.audio/developer-guide/getting-started/quickstart) · [Model lifecycle](https://docs.fish.audio/developer-guide/models-pricing/models-overview)
+Select **Fish Audio** as the provider and enter a Fish Audio API key. The model picker includes Drama 3 (the default), S3 Pro Free, S3 Pro, S2.1 Pro Free, S2.1 Pro, S2 Pro, and legacy S1. Paid models use Fish Audio API credit. Fish Audio routes legacy S1 requests to S3 Pro after December 31, 2026. [Quickstart](https://docs.fish.audio/developer-guide/getting-started/quickstart) · [Model lifecycle](https://docs.fish.audio/developer-guide/models-pricing/models-overview)
 
 Under **Voice & synthesis → Cloud voice library**, choose **Create voice** and provide a name, a WAV, MP3, M4A, or Opus recording up to 20 MiB, and an optional transcript. Fish Audio stores the new clone privately. Wait for **Ready** or use **Refresh** to check training status. The **Voice** menu loads voices from the workspace associated with the key. You can reuse the same voice across models or reopen bigTTS and select it again. **Rename** and **Delete** update the Fish Audio workspace. Each narration segment sends the saved voice ID to Fish Audio. [Voice cloning](https://docs.fish.audio/features/voice-cloning) · [Manage voices](https://docs.fish.audio/features/manage-voices)
 

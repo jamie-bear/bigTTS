@@ -67,7 +67,7 @@ test("creates a private cloud voice, reuses it after reopening, renames, and con
   try {
     await openFishProvider(page, "fish-test-key");
     const model = page.getByLabel("Fish Audio speech model");
-    await expect(model).toHaveValue("s3-pro-free");
+    await expect(model).toHaveValue("drama-3");
     await expect(model.locator("option")).toHaveCount(7);
     await expect(page.getByRole("button", { name: "Refreshing…" })).toBeVisible();
     await page.getByRole("button", { name: "Create voice", exact: true }).click();
@@ -98,11 +98,11 @@ test("creates a private cloud voice, reuses it after reopening, renames, and con
   await openFishProvider(reopened, "fish-test-key");
   const reopenedPicker = reopened.getByLabel("Voice", { exact: true });
   await reopenedPicker.selectOption({ label: "My narrator" });
-  await reopened.getByLabel("Fish Audio speech model").selectOption("drama-3");
+  await reopened.getByLabel("Fish Audio speech model").selectOption("s3-pro-free");
   await expect(reopenedPicker).toHaveValue(voiceId);
   await reopened.getByLabel("Book or chapter text").fill("Speak with my cloud voice.");
   await reopened.getByRole("button", { name: "Start narration" }).click();
-  await expect.poll(() => startCommands[0]?.options).toMatchObject({ provider: "fish", model: "drama-3", voice: voiceId });
+  await expect.poll(() => startCommands[0]?.options).toMatchObject({ provider: "fish", model: "s3-pro-free", voice: voiceId });
   expect(startCommands[0].options).not.toHaveProperty("fishVoiceReference");
   expect(startCommands[0].apiKey).toBe("fish-test-key");
 

@@ -121,14 +121,15 @@ describe("direct Fish Audio narration", () => {
     expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
   });
 
-  it("uses the Fish Audio default voice only for an empty selection and rejects unknown model IDs", async () => {
+  it("defaults to Drama 3 and the provider voice when omitted and rejects unknown model IDs", async () => {
     const fetchMock = vi.fn(async () => audioResponse());
     vi.stubGlobal("fetch", fetchMock);
     const invalid = narration("missing");
     await vi.waitFor(() => expect(invalid.events.find(({ type }) => type === "error")?.message).toContain("Select a supported Fish Audio speech model"));
     expect(fetchMock).not.toHaveBeenCalled();
-    const valid = narration("s3-pro-free", "");
+    const valid = narration(undefined, "");
     await vi.waitFor(() => expect(valid.events.some(({ type }) => type === "complete")).toBe(true));
+    expect(fetchMock.mock.calls[0][1].headers.model).toBe("drama-3");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty("reference_id");
   });
 });
